@@ -261,7 +261,7 @@
 		return out.slice(0, 4);
 	});
 
-	/* ---------------- analisa total penjualan (di bawah grafik tren; ikut filter) ---------------- */
+	/* ---------------- analisa total penjualan (kartu Total Penjualan, di bawah grafiknya; ikut filter) ---------------- */
 	type Note = { tone: 'up' | 'down' | 'info'; lead: string; text: string };
 	const pctText = (v: number) => `${num(Math.round(Math.abs(v) * 10) / 10)}%`;
 	const signed = (v: number | null) => (v == null ? '' : `${v >= 0 ? '+' : '−'}${pctText(v)}`);
@@ -370,14 +370,14 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string)}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, notes?: Note[])}
 	{@const Icon = icon}
 	<!-- svelte-ignore a11y_no_static_element_interactions (menjadi <button> bila onclick ada) -->
 	<svelte:element
 		this={onclick ? 'button' : 'div'}
 		type={onclick ? 'button' : undefined}
 		{onclick}
-		class="card relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {onclick ? 'w-full cursor-pointer text-left transition hover:border-stone-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:border-stone-600' : ''}"
+		class="card relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {notes?.length ? 'col-span-2 lg:col-span-3 2xl:col-span-5' : ''} {onclick ? 'w-full cursor-pointer text-left transition hover:border-stone-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:border-stone-600' : ''}"
 	>
 		<div class="flex items-start gap-3">
 			<span class="hidden size-10 shrink-0 place-items-center rounded-xl sm:grid" style="background:color-mix(in oklab, {color} 13%, transparent);color:{color}"><Icon class="size-5" /></span>
@@ -391,7 +391,25 @@
 			<Delta value={delta} {upGood} />
 			<span class="truncate text-stone-400">{foot ?? 'vs ' + per.prevLabel.toLowerCase()}</span>
 		</div>
-		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} /></div>
+		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={notes?.length ? 56 : 34} {color} /></div>
+		{#if notes?.length}
+			<!-- analisa total penjualan (span: isi tombol hanya boleh phrasing content) -->
+			<span class="mt-3 block border-t border-stone-100 pt-3 dark:border-stone-800">
+				<span class="mb-2 flex items-center gap-1.5 text-sm font-medium text-stone-900 dark:text-stone-100"><Sparkles class="size-4 text-brand-500" /> Analisa Total Penjualan</span>
+				<span class="grid gap-x-6 gap-y-1.5 text-sm leading-snug sm:grid-cols-2">
+					{#each notes as a (a.lead)}
+						<span class="flex gap-2.5">
+							<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
+							<span class="text-stone-600 dark:text-stone-300">
+								<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
+								{a.text}
+							</span>
+						</span>
+					{/each}
+				</span>
+				{#if filtered}<span class="mt-2 block text-[11px] text-stone-400">Analisa mengikuti filter yang aktif.</span>{/if}
+			</span>
+		{/if}
 		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">Detail <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
 {/snippet}
@@ -441,7 +459,7 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`)}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, analysis)}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
@@ -540,23 +558,6 @@
 				delta={!vsBeli}
 				ariaLabel="{vsBeli ? 'Penjualan vs pembelian' : `Tren ${METRICS.find((m) => m.key === metric)?.label}`} {periodText}"
 			/>
-			{#if !vsBeli && analysis.length}
-				<div class="mt-4 border-t border-stone-100 pt-4 dark:border-stone-800">
-					<h3 class="mb-2.5 flex items-center gap-1.5 text-sm font-medium"><Sparkles class="size-4 text-brand-500" /> Analisa Total Penjualan</h3>
-					<ul class="grid gap-x-6 gap-y-2 text-sm leading-snug sm:grid-cols-2">
-						{#each analysis as a (a.lead)}
-							<li class="flex gap-2.5">
-								<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
-								<p class="text-stone-600 dark:text-stone-300">
-									<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
-									{a.text}
-								</p>
-							</li>
-						{/each}
-					</ul>
-					{#if filtered}<p class="mt-2.5 text-[11px] text-stone-400">Analisa mengikuti filter yang aktif.</p>{/if}
-				</div>
-			{/if}
 			{#if vsBeli}
 				<p class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-stone-800">
 					{#if purchError}
