@@ -25,7 +25,11 @@ export interface ProduksiData {
 	/** false bila saldo awal bulan stok belum ada */
 	stockReady: boolean;
 	dims: Record<Dimension, DimRow[]>;
+	/** semua model yang terjual periode ini atau masih ada stoknya: [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs] */
+	models: ModelRow[];
 }
+
+export type ModelRow = [string, string, string, number, number, number];
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
@@ -139,7 +143,18 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		if (dim === 'model') list = list.filter((x) => x[2] > 0).sort((a, b) => b[2] - a[2]).slice(0, 30);
 		dims[dim] = list;
 	}
-	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims };
+	const byModel = new Map<string, ModelRow>();
+	for (const x of rows) {
+		const id = String(x.mdl ?? '').trim();
+		if (!id) continue;
+		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0];
+		m[3] += +x.qty_cur || 0;
+		m[4] += Math.round(+x.amt_cur || 0);
+		m[5] += +x.stock || 0;
+		byModel.set(id, m);
+	}
+	const models = [...byModel.values()].filter((m) => m[3] > 0 || m[5] > 0);
+	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, models };
 }
 
 export async function produksi(user: SessionUser, q: URLSearchParams): Promise<ProduksiData> {

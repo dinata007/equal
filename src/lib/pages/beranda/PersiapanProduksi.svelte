@@ -6,40 +6,21 @@
 	 */
 	import { Factory, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import type { DimRow, ProduksiData } from '#lib/server/produksi.ts';
-	import { ApiError } from '#lib/util/api.ts';
 	import { date as fdate, num } from '#lib/util/format.ts';
-	import { loadProduksi } from './produksi.ts';
 
+	/** data dimuat Dashboard (loadProduksi) dan dipakai bersama daftar produk terlaris / tidak terlaris */
 	let {
+		data,
+		loading = false,
+		error = '',
 		from,
 		to,
-		pfrom,
-		pto,
 		prevLabel,
-		periodText,
-		refresh = 0
-	}: { from: string; to: string; pfrom: string; pto: string; prevLabel: string; periodText: string; refresh?: number } = $props();
+		periodText
+	}: { data: ProduksiData | null; loading?: boolean; error?: string; from: string; to: string; prevLabel: string; periodText: string } = $props();
 
 	const HORIZON = 30;
 	const BUFFER = 1.1;
-
-	let data = $state.raw<ProduksiData | null>(null);
-	let loading = $state(false);
-	let error = $state('');
-	let seq = 0;
-	let lastRefresh = 0;
-	$effect(() => {
-		const key = [from, to, pfrom, pto];
-		const fresh = refresh !== lastRefresh;
-		lastRefresh = refresh;
-		const my = ++seq;
-		loading = true;
-		error = '';
-		loadProduksi(key[0], key[1], key[2], key[3], fresh)
-			.then((d) => my === seq && (data = d))
-			.catch((e) => my === seq && (error = e instanceof ApiError ? e.message : 'Analisa produksi gagal dimuat'))
-			.finally(() => my === seq && (loading = false));
-	});
 
 	const nDays = $derived(Math.round((+new Date(to + 'T00:00:00') - +new Date(from + 'T00:00:00')) / 864e5) + 1);
 
