@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
@@ -556,14 +557,16 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail')}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet)}
 	{@const Icon = icon}
+	{#if extra}<div class="card flex min-w-0 flex-col overflow-hidden">{@render kpiBody()}{@render extra()}</div>{:else}{@render kpiBody()}{/if}
+	{#snippet kpiBody()}
 	<!-- svelte-ignore a11y_no_static_element_interactions (menjadi <button> bila onclick ada) -->
 	<svelte:element
 		this={onclick ? 'button' : 'div'}
 		type={onclick ? 'button' : undefined}
 		{onclick}
-		class="card relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {onclick ? 'w-full cursor-pointer text-left transition hover:border-stone-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:border-stone-600' : ''}"
+		class="{extra ? 'flex-1' : 'card'} relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {onclick ? `w-full cursor-pointer text-left transition focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${extra ? 'hover:bg-stone-50/70 dark:hover:bg-stone-800/30' : 'hover:border-stone-300 hover:shadow-md dark:hover:border-stone-600'}` : ''}"
 	>
 		<div class="flex items-start gap-3">
 			<span class="hidden size-10 shrink-0 place-items-center rounded-xl sm:grid" style="background:color-mix(in oklab, {color} 13%, transparent);color:{color}"><Icon class="size-5" /></span>
@@ -580,6 +583,21 @@
 		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} /></div>
 		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">{action} <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
+	{/snippet}
+{/snippet}
+
+<!-- tombol popup Analisa di bawah kartu Total Penjualan (terpisah dari klik kartu = rincian kategori) -->
+{#snippet salesAnalysisButton()}
+	<button
+		type="button"
+		onclick={() => (salesOpen = true)}
+		class="flex items-center gap-1.5 border-t border-stone-100 px-3.5 py-2 text-left text-xs font-medium text-stone-600 transition hover:bg-stone-50 hover:text-stone-900 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none sm:px-4 dark:border-stone-800 dark:text-stone-300 dark:hover:bg-stone-800/40 dark:hover:text-stone-100"
+	>
+		<Sparkles class="size-3.5 shrink-0 text-brand-500" />
+		<span class="truncate">Analisa penjualan</span>
+		{#if problems.length}<span class="shrink-0 rounded-full bg-rose-100 px-1.5 text-[10px] font-semibold text-rose-700 tabular-nums dark:bg-rose-500/15 dark:text-rose-400">{problems.length} masalah</span>{/if}
+		<ChevronRight class="ml-auto size-3.5 shrink-0 text-stone-400" />
+	</button>
 {/snippet}
 
 <!-- isi popup Analisa Total Penjualan: tab Analisa / Permasalahan / Solusi -->
@@ -693,7 +711,7 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (analysis.length ? (salesOpen = true) : (catOpen = true)), `${num(s.qty)} pcs`, analysis.length ? (problems.length ? `Analisa · ${problems.length} masalah` : 'Analisa') : 'Detail')}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined)}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
@@ -958,7 +976,6 @@
 	<Sheet bind:open={salesOpen} center size="lg" title="Analisa Total Penjualan" subtitle="{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}">
 		{@render salesInsightsBody()}
 		{#snippet footer()}
-			<button type="button" class="btn btn-ghost" onclick={() => ((salesOpen = false), (catOpen = true))}>Rincian per kategori <ChevronRight class="size-4" /></button>
 			<div class="flex-1"></div>
 			<button type="button" class="btn btn-secondary" onclick={() => (salesOpen = false)}>Tutup</button>
 		{/snippet}
