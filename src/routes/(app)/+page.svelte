@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BadgeDollarSign, ChevronRight, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp } from '@lucide/svelte';
+	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
@@ -346,6 +346,97 @@
 		return out;
 	});
 
+	/* ---------------- permasalahan total penjualan (di bawah analisa; ikut filter) ---------------- */
+	type Issue = { level: 'high' | 'medium'; lead: string; text: string };
+	const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+	const problems = $derived.by<Issue[]>(() => {
+		const out: Issue[] = [];
+		if (!s.sales && !p.sales) return out;
+		const prevName = per.prevLabel.toLowerCase();
+		const lvl = (v: number, high: number): Issue['level'] => (Math.abs(v) >= high ? 'high' : 'medium');
+
+		// 1. total turun
+		const change = pctChange(s.sales, p.sales);
+		if (change != null && change <= -5) out.push({ level: lvl(change, 20), lead: `Penjualan turun ${pctText(change)}`, text: `dibanding ${prevName} (${short(p.sales)} → ${short(s.sales)}).` });
+
+		// 2–3. jumlah transaksi / nilai per transaksi turun
+		const trxChange = pctChange(s.trx, p.trx);
+		if (trxChange != null && trxChange <= -10) out.push({ level: lvl(trxChange, 30), lead: `Jumlah transaksi turun ${pctText(trxChange)}`, text: `(${num(p.trx)} → ${num(s.trx)} transaksi).` });
+		const avgChange = s.trx && p.trx ? pctChange(s.sales / s.trx, p.sales / p.trx) : null;
+		if (avgChange != null && avgChange <= -10)
+			out.push({ level: lvl(avgChange, 30), lead: `Nilai per transaksi turun ${pctText(avgChange)}`, text: `(${short(p.sales / p.trx)} → ${short(s.sales / s.trx)}) — pembeli belanja lebih sedikit per nota.` });
+
+		// 4–5. jenis bayar: masih BOOKING / dijual kredit (tidak relevan bila difilter jenis bayar)
+		if (!payment && s.sales > 0) {
+			const byPay = new Map<string, number>();
+			for (const r of cur.rows) byPay.set(r.payment.toUpperCase(), (byPay.get(r.payment.toUpperCase()) ?? 0) + r.amount);
+			const booking = byPay.get('BOOKING') ?? 0;
+			const utang = byPay.get('UTANG') ?? 0;
+			const bShare = (booking / s.sales) * 100;
+			const uShare = (utang / s.sales) * 100;
+			if (bShare >= 20) out.push({ level: lvl(bShare, 50), lead: `${pctText(bShare)} penjualan masih BOOKING`, text: `(${short(booking)}) — belum menjadi penjualan yang dibayar.` });
+			if (uShare >= 30) out.push({ level: lvl(uShare, 60), lead: `${pctText(uShare)} dijual kredit (UTANG)`, text: `(${short(utang)}) — menambah piutang customer, perlu dipantau penagihannya.` });
+		}
+
+		// 6. hari tanpa penjualan (hari libur rutin — hari yang kosong di ≥ 75% kemunculannya dalam periode — tidak dihitung)
+		if (per.size === 1 && series.length >= 7) {
+			const dow = (i: number) => dt(bs[i].from).getDay();
+			const closed = new Set<number>();
+			for (let d = 0; d < 7; d++) {
+				const idx = bs.map((_, i) => i).filter((i) => dow(i) === d);
+				if (idx.length >= 2 && idx.filter((i) => series[i].sales <= 0).length / idx.length >= 0.75) closed.add(d);
+			}
+			const empty = bs.map((_, i) => i).filter((i) => series[i].sales <= 0 && !closed.has(dow(i)) && bs[i].from <= T);
+			if (empty.length) {
+				const list = empty.slice(0, 4).map((i) => dShort.format(dt(bs[i].from))).join(', ') + (empty.length > 4 ? `, +${empty.length - 4} lagi` : '');
+				const closedText = closed.size ? ` (di luar hari ${[...closed].map((d) => DAY_NAMES[d]).join(' & ')} yang biasanya libur)` : '';
+				out.push({ level: empty.length >= 3 ? 'high' : 'medium', lead: `${num(empty.length)} hari kerja tanpa penjualan`, text: `${closedText}: ${list}.` });
+			}
+		}
+
+		// 7. bergantung pada satu hari
+		const vals = series.map((x) => x.sales);
+		const hiIdx = vals.indexOf(Math.max(...vals));
+		const hiShare = s.sales ? (vals[hiIdx] / s.sales) * 100 : 0;
+		if (series.length >= 7 && hiShare >= 20)
+			out.push({ level: 'medium', lead: `Bergantung pada ${per.size === 1 ? 'satu hari' : 'satu minggu'}`, text: `— ${bucketText(hiIdx)} saja menyumbang ${pctText(hiShare)} dari total.` });
+
+		// 8. bergantung pada satu customer
+		const topCh = chRows[0];
+		if (!channel && topCh && chRows.length > 1 && topCh.share >= 40)
+			out.push({ level: lvl(topCh.share, 60), lead: `Bergantung pada ${topCh.name}`, text: `— menyumbang ${pctText(topCh.share)} dari total penjualan.` });
+
+		// 9. tren melemah dalam periode
+		if (series.length >= 4) {
+			const half = Math.floor(series.length / 2);
+			const mean = (xs: typeof series) => xs.reduce((t, x) => t + x.sales, 0) / Math.max(1, xs.length);
+			const t = pctChange(mean(series.slice(series.length - half)), mean(series.slice(0, half)));
+			if (t != null && t <= -10) out.push({ level: lvl(t, 30), lead: 'Penjualan melemah di akhir periode', text: `— paruh akhir ${pctText(t)} lebih rendah dari paruh awal.` });
+		}
+
+		// 10. proyeksi di bawah bulan lalu
+		if (from === monthStart(T) && to === T && month?.projected && month.last) {
+			const v = pctChange(month.projected, month.last)!;
+			if (v < 0) out.push({ level: lvl(v, 20), lead: `Proyeksi akhir bulan ${pctText(v)} di bawah bulan lalu`, text: `(${short(month.projected)} vs ${short(month.last)}).` });
+		}
+
+		// 11. kategori yang turun tajam
+		if (!category && p.sales > 0) {
+			const byCat = (rows: typeof cur.rows) => rows.reduce((m, r) => m.set(r.cat, (m.get(r.cat) ?? 0) + r.amount), new Map<string, number>());
+			const now = byCat(cur.rows);
+			const before = byCat(prev.rows);
+			const drops = [...before]
+				.filter(([, v]) => v / p.sales >= 0.05)
+				.map(([c, v]) => ({ c, v, n: now.get(c) ?? 0, ch: pctChange(now.get(c) ?? 0, v)! }))
+				.filter((x) => x.ch <= -25)
+				.sort((a, b) => b.v - b.n - (a.v - a.n))
+				.slice(0, 2);
+			for (const d of drops) out.push({ level: lvl(d.ch, 50), lead: `Kategori ${d.c} turun ${pctText(d.ch)}`, text: `(${short(d.v)} → ${short(d.n)}).` });
+		}
+
+		return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'high' ? -1 : 1)).slice(0, 6);
+	});
+
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
 	const filtered = $derived(!!channel || !!category || !!payment);
 	const shortDate = (s: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(s + 'T00:00:00')).replace(/\./g, '');
@@ -370,7 +461,7 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, notes?: Note[])}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, notes?: Note[], issues?: Issue[])}
 	{@const Icon = icon}
 	<!-- svelte-ignore a11y_no_static_element_interactions (menjadi <button> bila onclick ada) -->
 	<svelte:element
@@ -407,7 +498,24 @@
 						</span>
 					{/each}
 				</span>
-				{#if filtered}<span class="mt-2 block text-[11px] text-stone-400">Analisa mengikuti filter yang aktif.</span>{/if}
+				<!-- permasalahan -->
+				<span class="mt-3 mb-2 flex items-center gap-1.5 border-t border-stone-100 pt-3 text-sm font-medium text-stone-900 dark:border-stone-800 dark:text-stone-100">
+					<TriangleAlert class="size-4 text-amber-500" /> Permasalahan
+					{#if issues?.length}<span class="rounded-full bg-rose-100 px-1.5 text-[11px] font-semibold text-rose-700 tabular-nums dark:bg-rose-500/15 dark:text-rose-400">{issues.length}</span>{/if}
+				</span>
+				{#if issues?.length}
+					<span class="grid gap-x-6 gap-y-1.5 text-sm leading-snug sm:grid-cols-2">
+						{#each issues as m (m.lead)}
+							<span class="flex gap-2.5">
+								<span class="mt-1 shrink-0 rounded px-1 text-[10px] leading-4 font-semibold uppercase {m.level === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'}">{m.level === 'high' ? 'Tinggi' : 'Sedang'}</span>
+								<span class="text-stone-600 dark:text-stone-300"><b class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</b> {m.text}</span>
+							</span>
+						{/each}
+					</span>
+				{:else}
+					<span class="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400"><CircleCheck class="size-4" /> Tidak ditemukan masalah berarti pada periode ini.</span>
+				{/if}
+				{#if filtered}<span class="mt-2 block text-[11px] text-stone-400">Analisa & permasalahan mengikuti filter yang aktif.</span>{/if}
 			</span>
 		{/if}
 		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">Detail <ChevronRight class="size-3" /></span>{/if}
@@ -459,7 +567,7 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, analysis)}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, analysis, problems)}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
