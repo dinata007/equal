@@ -3,6 +3,7 @@
 	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, Lightbulb, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
+	import PersiapanProduksi from '#lib/pages/beranda/PersiapanProduksi.svelte';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
 	import { MAX_DAYS, MIN_DATE, buckets, loadSales, pctChange, stats, type Sales } from '#lib/pages/beranda/penjualan.ts';
 	import { loadPurchases, type Purchases } from '#lib/pages/beranda/pembelian.ts';
@@ -65,8 +66,11 @@
 	let error = $state('');
 	const lastMonthStart = monthStart(addDays(monthStart(T), -1));
 	let seq = 0;
+	/** naik tiap Refresh: kartu yang memuat datanya sendiri (persiapan produksi) ikut memuat ulang */
+	let refreshN = $state(0);
 	async function load(fresh = false) {
 		const id = ++seq;
+		if (fresh) refreshN++;
 		const [f, t] = [per.prevFrom, per.to];
 		loading = true;
 		error = '';
@@ -1097,6 +1101,8 @@
 			</ol>
 		</section>
 
+		<!-- persiapan produksi (di bawah produk terlaris) -->
+		<PersiapanProduksi from={per.from} to={per.to} pfrom={per.prevFrom} pto={per.prevTo} prevLabel={per.prevLabel} {periodText} refresh={refreshN} />
 	</div>
 {/if}
 
