@@ -1,0 +1,174 @@
+/**
+ * Analisa persiapan produksi (Dashboard): penjualan periode & pembanding + stok toko akhir periode, dikelompokkan
+ * per atribut produk (kategori, bahan, warna, size, jenis, aplikasi, gender, supplier, model). Hanya baca.
+ * Aturan sama dengan Dashboard: toko EQUALTREV saja, brand produk dalam cakupan pengguna.
+ * - penjualan: T_TOKO1/2 JUAL, JUAL OL, KIRIM MP (sama dengan /api/penjualan), qty per baris detail
+ * - stok: saldo S_AWAL_TOKO awal bulan + mutasi TERIMA / RETUR / JUAL / RETUR JUAL s.d. akhir periode (sama dengan /api/stok)
+ */
+import type { SessionUser } from '#lib/domain/types.ts';
+import { AuthError } from './auth/users.ts';
+import { request, sql } from './db.ts';
+import { EQUAL_TOKO_IDS } from './equal.ts';
+import { brandScope, brandWhere } from './master/service.ts';
+import { senja } from './senja.ts';
+
+export const DIMENSIONS = ['kategori', 'bahan', 'warna', 'size', 'jenis', 'aplikasi', 'gender', 'supplier', 'model'] as const;
+export type Dimension = (typeof DIMENSIONS)[number];
+
+/** [kode, nama, terjual periode ini (pcs), terjual pembanding (pcs), nilai periode ini, stok akhir (pcs), urutan] */
+export type DimRow = [string, string, number, number, number, number, number];
+
+export interface ProduksiData {
+	at: string;
+	/** tanggal posisi stok */
+	stockDate: string;
+	/** false bila saldo awal bulan stok belum ada */
+	stockReady: boolean;
+	dims: Record<Dimension, DimRow[]>;
+	/** semua model yang terjual periode ini atau masih ada stoknya: [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs] */
+	models: ModelRow[];
+}
+
+export type ModelRow = [string, string, string, number, number, number];
+
+const TTL = 5 * 60_000;
+const MIN_FRESH = 15_000;
+const MAX_SPAN_DAYS = 600;
+const cache = new Map<string, { at: number; data: Promise<ProduksiData> }>();
+const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+
+async function run(from: string, to: string, pfrom: string, pto: string, scope: string[] | null): Promise<ProduksiData> {
+	const req = await request();
+	req.input('f', sql.Date, from);
+	req.input('t', sql.Date, to);
+	req.input('pf', sql.Date, pfrom);
+	req.input('pt', sql.Date, pto);
+	const brand = brandWhere(req, 'p.brand_id', false, scope);
+	const r = await req.query(`
+		SET NOCOUNT ON;
+		DECLARE @anchor date = DATEFROMPARTS(YEAR(@t), MONTH(@t), 1);
+
+		-- penjualan per artikel: periode ini & pembanding
+		SELECT b.produk_id,
+		       SUM(CASE WHEN a.tgl >= @f AND a.tgl < DATEADD(DAY, 1, @t) THEN b.qty ELSE 0 END) qty_cur,
+		       SUM(CASE WHEN a.tgl >= @pf AND a.tgl < DATEADD(DAY, 1, @pt) THEN b.qty ELSE 0 END) qty_prev,
+		       SUM(CASE WHEN a.tgl >= @f AND a.tgl < DATEADD(DAY, 1, @t) THEN (b.qty * b.harga) - ISNULL(b.disc_rp, 0) ELSE 0 END) amt_cur
+		INTO #sold
+		FROM T_TOKO1 a JOIN T_TOKO2 b ON a.site_id = b.site_id AND a.bukti = b.bukti
+		WHERE a.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP')
+		  AND (a.total > 0 OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = 'BOOKING')
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
+		  AND ((a.tgl >= @f AND a.tgl < DATEADD(DAY, 1, @t)) OR (a.tgl >= @pf AND a.tgl < DATEADD(DAY, 1, @pt)))
+		GROUP BY b.produk_id;
+
+		-- stok per artikel akhir periode
+		SELECT produk_id, SUM(qty) qty INTO #stock FROM (
+			SELECT a.produk_id, a.qty FROM S_AWAL_TOKO a
+			WHERE CAST(a.periode AS date) = @anchor AND a.toko_id IN ${EQUAL_TOKO_IDS}
+			UNION ALL
+			SELECT l.produk_id,
+			       CASE
+			            WHEN g.tipe_trans = 'TERIMA' THEN l.qty
+			            WHEN g.tipe_trans = 'RETUR' THEN -l.qty
+			            WHEN g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
+			            WHEN g.tipe_trans = 'RETUR JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+			            ELSE 0
+			       END
+			FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+			WHERE g.tgl >= @anchor AND g.tgl < DATEADD(DAY, 1, @t)
+			  AND g.toko_id IN ${EQUAL_TOKO_IDS}
+			  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+		) x GROUP BY produk_id;
+
+		SELECT CASE WHEN EXISTS (SELECT 1 FROM S_AWAL_TOKO a WHERE CAST(a.periode AS date) = @anchor AND a.toko_id IN ${EQUAL_TOKO_IDS}) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END ready;
+
+		-- per artikel + atributnya (hanya yang terjual atau masih ada stok)
+		SELECT RTRIM(p.grup_dept) kat, RTRIM(ISNULL(d.nama, '-')) kat_n,
+		       RTRIM(p.bahan_id) bhn, RTRIM(ISNULL(bh.nama, '-')) bhn_n,
+		       RTRIM(p.warna_id) wrn, RTRIM(ISNULL(w.nama, '-')) wrn_n,
+		       RTRIM(p.size_id) sz, RTRIM(ISNULL(sz.nama, '-')) sz_n, ISNULL(sz.urut, 999) sz_u,
+		       RTRIM(p.jenis_id) jns, RTRIM(ISNULL(j.nama, '-')) jns_n,
+		       RTRIM(p.aps_id) aps, RTRIM(ISNULL(ap.nama, '-')) aps_n,
+		       RTRIM(p.gender_id) gnd, RTRIM(ISNULL(g.nama, '-')) gnd_n,
+		       -- supplier: kode di artikel (M_PRODUK, umumnya kosong) atau di model (M_PRODUK_MODEL)
+		       COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id), '') sup,
+		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(m.supp_id), ''), 'Tanpa supplier')) sup_n,
+		       RTRIM(p.model_id) mdl,
+		       RTRIM(COALESCE(NULLIF(RTRIM(m.model_id_lama), ''), NULLIF(RTRIM(m.model_produk), ''), m.nama, p.model_id)) mdl_n,
+		       SUM(ISNULL(s.qty_cur, 0)) qty_cur, SUM(ISNULL(s.qty_prev, 0)) qty_prev, SUM(ISNULL(s.amt_cur, 0)) amt_cur, SUM(ISNULL(k.qty, 0)) stock
+		FROM M_PRODUK p
+		LEFT JOIN #sold s ON s.produk_id = p.produk_id
+		LEFT JOIN #stock k ON k.produk_id = p.produk_id
+		LEFT JOIN M_PRODUK_DEPT d ON d.grup_dept = p.grup_dept
+		LEFT JOIN M_PRODUK_BAHAN bh ON bh.bahan_id = p.bahan_id
+		LEFT JOIN M_PRODUK_WARNA w ON w.warna_id = p.warna_id
+		LEFT JOIN M_PRODUK_SIZE sz ON sz.size_id = p.size_id
+		LEFT JOIN M_PRODUK_JENIS j ON j.jenis_id = p.jenis_id
+		LEFT JOIN M_APLIKASI ap ON ap.aps_id = p.aps_id
+		LEFT JOIN M_PRODUK_GENDER g ON g.gender_id = p.gender_id
+		LEFT JOIN M_PRODUK_MODEL m ON m.model_id = p.model_id
+		-- master supplier dikelola di Senja (kode supplier unik per brand)
+		LEFT JOIN ${senja('M_SUPPLIER')} sp ON RTRIM(sp.supp_id) = COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id)) AND RTRIM(sp.brand_id) = RTRIM(p.brand_id)
+		WHERE ${brand} AND (s.produk_id IS NOT NULL OR ISNULL(k.qty, 0) <> 0)
+		GROUP BY p.grup_dept, d.nama, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama, p.supp_id, m.supp_id, sp.nama,
+		         p.model_id, m.model_id_lama, m.model_produk, m.nama;`);
+	const [readyRows, rows] = r.recordsets as unknown as [{ ready: boolean }[], Record<string, any>[]];
+
+	const keys: Record<Dimension, [string, string, string?]> = {
+		kategori: ['kat', 'kat_n'],
+		bahan: ['bhn', 'bhn_n'],
+		warna: ['wrn', 'wrn_n'],
+		size: ['sz', 'sz_n', 'sz_u'],
+		jenis: ['jns', 'jns_n'],
+		aplikasi: ['aps', 'aps_n'],
+		gender: ['gnd', 'gnd_n'],
+		supplier: ['sup', 'sup_n'],
+		model: ['mdl', 'mdl_n']
+	};
+	const dims = {} as Record<Dimension, DimRow[]>;
+	for (const dim of DIMENSIONS) {
+		const [k, n, u] = keys[dim];
+		const m = new Map<string, DimRow>();
+		for (const x of rows) {
+			const id = String(x[k] ?? '').trim() || '-';
+			const row = m.get(id) ?? [id, String(x[n] ?? '-').trim() || '-', 0, 0, 0, 0, u ? Number(x[u]) || 999 : 0];
+			row[2] += +x.qty_cur || 0;
+			row[3] += +x.qty_prev || 0;
+			row[4] += Math.round(+x.amt_cur || 0);
+			row[5] += +x.stock || 0;
+			m.set(id, row);
+		}
+		let list = [...m.values()].filter((x) => x[2] || x[3] || x[5]);
+		// model: hanya yang terjual (daftar bisa ribuan), 30 terlaris
+		if (dim === 'model') list = list.filter((x) => x[2] > 0).sort((a, b) => b[2] - a[2]).slice(0, 30);
+		dims[dim] = list;
+	}
+	const byModel = new Map<string, ModelRow>();
+	for (const x of rows) {
+		const id = String(x.mdl ?? '').trim();
+		if (!id) continue;
+		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0];
+		m[3] += +x.qty_cur || 0;
+		m[4] += Math.round(+x.amt_cur || 0);
+		m[5] += +x.stock || 0;
+		byModel.set(id, m);
+	}
+	const models = [...byModel.values()].filter((m) => m[3] > 0 || m[5] > 0);
+	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, models };
+}
+
+export async function produksi(user: SessionUser, q: URLSearchParams): Promise<ProduksiData> {
+	if (!user.admin && !user.menus.some((m) => m.startsWith('/toko/'))) throw new AuthError('Anda tidak punya akses ke data penjualan', 403);
+	const [from, to, pfrom, pto] = ['from', 'to', 'pfrom', 'pto'].map((k) => q.get(k));
+	for (const v of [from, to, pfrom, pto]) if (!isDate(v)) throw new AuthError('Rentang tanggal tidak valid');
+	if (from! > to! || pfrom! > pto! || (Date.parse(to!) - Date.parse(pfrom!)) / 864e5 > MAX_SPAN_DAYS) throw new AuthError('Rentang tanggal tidak valid');
+	const scope = brandScope(user);
+	const key = `${from}|${to}|${pfrom}|${pto}|${scope?.slice().sort().join(',') ?? '*'}`;
+	const hit = cache.get(key);
+	if (hit && Date.now() - hit.at < (q.has('fresh') ? MIN_FRESH : TTL)) return hit.data;
+	const entry = { at: Date.now(), data: run(from!, to!, pfrom!, pto!, scope) };
+	cache.set(key, entry);
+	entry.data.catch(() => cache.get(key) === entry && cache.delete(key));
+	if (cache.size > 30) cache.delete(cache.keys().next().value!);
+	return entry.data;
+}

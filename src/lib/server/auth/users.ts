@@ -6,6 +6,7 @@ import { GRANTABLE, isGrantable } from '#lib/domain/menu.ts';
 import { cleanPrefs } from '#lib/domain/prefs.ts';
 import type { ManagedUser, SessionUser } from '#lib/domain/types.ts';
 import { getPool, request, sql, utcIso } from '../db.ts';
+import { equalToko } from '../equal.ts';
 import { audit } from './audit.ts';
 import { generatePassword, hashPassword, passwordProblem, verifyDummy, verifyPassword } from './password.js';
 import { createSession, deleteUserSessions, purgeExpiredSessions, type SessionRow } from './session.ts';
@@ -326,10 +327,11 @@ export async function resetPasswords(rawIds: unknown, by: SessionUser, ip: strin
 	return out;
 }
 
-/** Brand & toko untuk pilihan di form pengguna */
+/** Brand & toko untuk pilihan di form pengguna: hanya brand Equal (EQUALTREV, EQUALTREV SPL) & toko EQUALTREV. */
 export async function lookups() {
-	const r = await (await request()).query(`SELECT RTRIM(brand_id) AS id, nama AS name, CAST(ISNULL(flag_aktif, 0) AS bit) AS active FROM dbo.M_PRODUK_BRAND ORDER BY brand_id;
-		SELECT RTRIM(toko_id) AS id, nama AS name, CAST(ISNULL(flag_aktif, 0) AS bit) AS active FROM dbo.M_TOKO ORDER BY nama;`);
+	const r = await (await request()).query(`SELECT RTRIM(brand_id) AS id, nama AS name, CAST(ISNULL(flag_aktif, 0) AS bit) AS active FROM dbo.M_PRODUK_BRAND
+			WHERE nama LIKE 'EQUAL%' ORDER BY brand_id;
+		SELECT RTRIM(toko_id) AS id, nama AS name, CAST(ISNULL(flag_aktif, 0) AS bit) AS active FROM dbo.M_TOKO WHERE ${equalToko()} ORDER BY nama;`);
 	const [brands, stores] = r.recordsets as unknown as [{ id: string; name: string; active: boolean }[], { id: string; name: string; active: boolean }[]];
 	return { brands, stores, grantable: GRANTABLE.length };
 }

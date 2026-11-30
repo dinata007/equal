@@ -7,6 +7,7 @@
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request, sql } from './db.ts';
+import { EQUAL_TOKO_IDS } from './equal.ts';
 import { brandScope, brandWhere } from './master/service.ts';
 
 export interface PenjualanData {
@@ -49,6 +50,7 @@ const SOURCES = `
 	FROM T_TOKO1 a JOIN T_TOKO2 b ON a.site_id = b.site_id AND a.bukti = b.bukti
 	WHERE a.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP')
 	  AND (a.total > 0 OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = 'BOOKING')
+	  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 	  AND a.tgl >= @f AND a.tgl < @t;
 `;
 
@@ -59,7 +61,7 @@ async function run(from: string, to: string, scope: string[] | null, brandOverri
 	if (brandOverride) req.input('pbrand', sql.VarChar(10), brandOverride);
 	const brand = brandWhere(req, 'p.brand_id', false, scope);
 	const brandFilter = brandOverride ? `AND RTRIM(p.brand_id) = @pbrand` : '';
-	const customerBrand = brand.replace(/\bp\.brand_id\b/g, 'a.brand_id');
+	const customerBrand = `(${brand.replace(/\bp\.brand_id\b/g, 'a.brand_id')} OR NULLIF(RTRIM(a.brand_id), '') IS NULL) AND a.toko_id IN ${EQUAL_TOKO_IDS}`;
 	const customerBrandFilter = brandOverride ? `AND RTRIM(a.brand_id) = @pbrand` : '';
 	const r = await req.query(`
 		SET NOCOUNT ON;

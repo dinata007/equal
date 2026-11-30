@@ -2,6 +2,7 @@ import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request } from './db.ts';
 import { brandScope, brandWhere } from './master/service.ts';
+import { EQUAL_TOKO_IDS } from './equal.ts';
 
 export interface CustomerDebt {
 	id: string;
@@ -26,8 +27,8 @@ export async function rekapHutangCustomer(user: SessionUser, detail: boolean): P
 	}
 
 	const req = await request();
-	const brand = brandWhere(req, 'a.brand_id', false, brandScope(user));
-	const activityBrand = brand.replace(/\ba\.brand_id\b/g, 'activity_sale.brand_id');
+	const brand = `${brandWhere(req, 'a.brand_id', true, brandScope(user))} AND a.toko_id IN ${EQUAL_TOKO_IDS}`;
+	const activityBrand = brand.replace(/\ba\.(brand_id|toko_id)\b/g, 'activity_sale.$1');
 	const limit = detail ? '' : 'TOP (10)';
 	const result = await req.query(`
 		WITH customer_source AS (

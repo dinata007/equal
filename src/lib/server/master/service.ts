@@ -10,6 +10,7 @@ import type { FieldDef, LookupOption, SessionUser } from '#lib/domain/types.ts';
 import { audit } from '../auth/audit.ts';
 import { AuthError } from '../auth/users.ts';
 import { getPool, request, sql } from '../db.ts';
+import { EQUAL_BRANDS } from '../equal.ts';
 import { lookupOf } from './lookups.ts';
 import { resourceOf, type Resource, type Values } from './registry.ts';
 
@@ -83,8 +84,12 @@ function requireWritable(res: Resource) {
 	if (res.def.readOnly) throw new AuthError('Data ini hanya bisa dilihat, tidak bisa ditambah, diubah atau dihapus.', 405);
 }
 
-/** null = semua brand */
-export const brandScope = (u: SessionUser) => (u.admin || u.brands.includes('*') ? null : u.brands);
+/**
+ * Brand yang boleh dilihat pengguna. Equal hanya melayani brand Equal: admin / "semua brand" = semua brand Equal,
+ * selain itu brand pilihan pengguna yang termasuk brand Equal. (null = tanpa batas; tidak dipakai lagi.)
+ */
+export const brandScope = (u: SessionUser): string[] | null =>
+	u.admin || u.brands.includes('*') ? [...EQUAL_BRANDS] : u.brands.filter((b) => EQUAL_BRANDS.includes(b));
 
 export function brandWhere(req: sql.Request, column: string, open: boolean | undefined, scope: string[] | null) {
 	if (!scope) return '1 = 1';
@@ -229,6 +234,7 @@ export async function list(name: string, user: SessionUser, params = new URLSear
 	const req = await request();
 	const where = listFilters(res, req, meta, params);
 	if (res.brand && res.brand.list !== false) where.push(brandWhere(req, res.brand.column, res.brand.open, brandScope(user)));
+	if (res.where) where.push(`(${res.where})`);
 	const r = await req.query(`SELECT ${cols.join(', ')} FROM ${res.table} WHERE ${where.join(' AND ') || '1 = 1'} ORDER BY ${res.order}`);
 	return r.recordset.map((raw) => toRow(res, meta, cols, raw));
 }
@@ -245,6 +251,7 @@ async function findOne(res: Resource, user: SessionUser, keys: Values, req: sql.
 	const { meta, cols } = await selectList(res);
 	const where = res.keys.map((k) => (req.input(`k_${k}`, sqlType(meta.get(k.toLowerCase())!), keyVal(meta.get(k.toLowerCase())!, keys[k])), `${k} = @k_${k}`));
 	if (res.brand) where.push(brandWhere(req, res.brand.column, res.brand.open, brandScope(user)));
+	if (res.where) where.push(`(${res.where})`);
 	const r = await req.query(`SELECT ${cols.join(', ')} FROM ${res.table} WHERE ${where.join(' AND ')}`);
 	if (!r.recordset[0]) throw new AuthError('Data tidak ditemukan atau di luar cakupan brand Anda', 404);
 	return { meta, cols, raw: r.recordset[0] as Record<string, unknown>, row: toRow(res, meta, cols, r.recordset[0]) };

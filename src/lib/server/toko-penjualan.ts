@@ -1,6 +1,7 @@
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request, sql } from './db.ts';
+import { EQUAL_TOKO_IDS, equalToko } from './equal.ts';
 
 export interface TokoSalesRow {
 	id: string;
@@ -81,7 +82,7 @@ export async function resolveTokoStore(user: SessionUser, selectedStore: unknown
 	if (!storeId) throw new AuthError('Toko harus dipilih');
 	const store = await (await request())
 		.input('store', sql.VarChar(5), storeId)
-		.query(`SELECT RTRIM(toko_id) AS storeId, RTRIM(site_id) AS siteId FROM dbo.M_TOKO WHERE RTRIM(toko_id) = @store AND ISNULL(flag_aktif, 1) = 1`);
+		.query(`SELECT RTRIM(toko_id) AS storeId, RTRIM(site_id) AS siteId FROM dbo.M_TOKO WHERE RTRIM(toko_id) = @store AND ISNULL(flag_aktif, 1) = 1 AND ${equalToko()}`);
 	const record = store.recordset[0] as { storeId: string; siteId: string } | undefined;
 	if (!record) throw new AuthError('Toko tidak ditemukan atau tidak aktif', 404);
 	if (!record.siteId) throw new AuthError('Toko belum memiliki site_id untuk transaksi penjualan');
@@ -162,12 +163,13 @@ export async function tokoPenjualan(user: SessionUser, from: unknown, to: unknow
 		WHERE a.tgl >= @from AND a.tgl < DATEADD(DAY, 1, @to)
 		  AND a.tipe_trans = 'JUAL'
 		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		  AND (@payment = '' OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = @payment)
 		ORDER BY a.tgl ASC, a.bukti DESC, rowNo ASC;
 
 		SELECT RTRIM(toko_id) AS value, RTRIM(nama) AS label
 		FROM dbo.M_TOKO
-		WHERE ISNULL(flag_aktif, 1) = 1 AND (@storeList = '' OR RTRIM(toko_id) = @storeList)
+		WHERE ISNULL(flag_aktif, 1) = 1 AND ${equalToko()} AND (@storeList = '' OR RTRIM(toko_id) = @storeList)
 		ORDER BY nama;`);
 	const [rows, stores] = result.recordsets as unknown as [Record<string, any>[], TokoSalesStore[]];
 	return {

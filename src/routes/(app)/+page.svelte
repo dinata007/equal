@@ -1,7 +1,11 @@
 <script lang="ts">
-	import { BadgeDollarSign, ChevronRight, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp } from '@lucide/svelte';
+	import type { Snippet } from 'svelte';
+	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, Lightbulb, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
+	import PersiapanProduksi from '#lib/pages/beranda/PersiapanProduksi.svelte';
+	import { loadProduksi } from '#lib/pages/beranda/produksi.ts';
+	import type { ProduksiData } from '#lib/server/produksi.ts';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
 	import { MAX_DAYS, MIN_DATE, buckets, loadSales, pctChange, stats, type Sales } from '#lib/pages/beranda/penjualan.ts';
 	import { loadPurchases, type Purchases } from '#lib/pages/beranda/pembelian.ts';
@@ -64,8 +68,11 @@
 	let error = $state('');
 	const lastMonthStart = monthStart(addDays(monthStart(T), -1));
 	let seq = 0;
+	/** naik tiap Refresh: kartu yang memuat datanya sendiri (persiapan produksi) ikut memuat ulang */
+	let refreshN = $state(0);
 	async function load(fresh = false) {
 		const id = ++seq;
+		if (fresh) refreshN++;
 		const [f, t] = [per.prevFrom, per.to];
 		loading = true;
 		error = '';
@@ -157,6 +164,8 @@
 			prev: vsBeli ? (purchaseSeries ? purchaseSeries[i] : null) : prevSeries[i] ? prevSeries[i][metric] : null
 		}))
 	);
+	/** label titik grafik kecil kartu KPI: tanggal (harian) atau awal minggu */
+	const sparkLabels = $derived(bs.map((b) => (per.size === 1 ? dShort.format(dt(b.from)) : `${dShort.format(dt(b.from))} – ${dShort.format(dt(b.to))}`)));
 	const metricFmt = $derived(metric === 'trx' && !vsBeli ? (v: number) => num(Math.round(v)) + ' trx' : short);
 	const purchaseTotal = $derived(purchaseSeries?.reduce((t, v) => t + v, 0) ?? 0);
 
@@ -214,7 +223,32 @@
 
 	/* ---------------- produk terlaris ---------------- */
 	let prodSort = $state<'amount' | 'qty'>('amount');
-	const topProducts = $derived.by(() => {
+	/* data per model & atribut produk (/api/produksi): stok sekarang di daftar produk + kartu Persiapan Produksi */
+	let produksi = $state.raw<ProduksiData | null>(null);
+	let produksiLoading = $state(false);
+	let produksiError = $state('');
+	let produksiSeq = 0;
+	let produksiRefresh = 0;
+	$effect(() => {
+		if (!showSales) return;
+		const [f, t, pf, pt] = [per.from, per.to, per.prevFrom, per.prevTo];
+		const fresh = refreshN !== produksiRefresh;
+		produksiRefresh = refreshN;
+		const my = ++produksiSeq;
+		produksiLoading = true;
+		produksiError = '';
+		loadProduksi(f, t, pf, pt, fresh)
+			.then((d) => my === produksiSeq && (produksi = d))
+			.catch((e) => my === produksiSeq && (produksiError = e instanceof ApiError ? e.message : 'Analisa produksi gagal dimuat'))
+			.finally(() => my === produksiSeq && (produksiLoading = false));
+	});
+	/** stok sekarang (toko EQUALTREV, akhir periode) per kode model */
+	const stockByModel = $derived(new Map((produksi?.models ?? []).map((m) => [m[0], m[5]])));
+	const periodDays = $derived(days(per.from, per.to));
+	const coverOf = (stock: number | null, sold: number) => (stock == null || sold <= 0 ? null : Math.max(0, stock) / (sold / periodDays));
+
+	/** produk yang terjual pada periode & filter ini, urut terbesar */
+	const soldProducts = $derived.by(() => {
 		const m = new Map<string, { cat: string; qty: number; amount: number }>();
 		for (const l of cur.rows) {
 			const r = m.get(l.item) ?? { cat: l.cat, qty: 0, amount: 0 };
@@ -222,10 +256,41 @@
 			r.amount += l.amount;
 			m.set(l.item, r);
 		}
-		const rows = [...m.entries()].map(([name, r]) => ({ name, ...r })).sort((a, b) => b[prodSort] - a[prodSort]);
-		const max = rows[0]?.[prodSort] ?? 1;
-		return rows.slice(0, 10).map((r) => ({ ...r, bar: (r[prodSort] / max) * 100, model: data?.models[r.name] ?? '' }));
+		return [...m.entries()]
+			.map(([name, r]) => {
+				const model = data?.models[name] ?? '';
+				const stock = produksi ? (stockByModel.get(model) ?? 0) : null;
+				return { name, ...r, model, stock, cover: coverOf(stock, r.qty) };
+			})
+			.filter((r) => r[prodSort] > 0)
+			.sort((a, b) => b[prodSort] - a[prodSort]);
 	});
+	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; cover: number | null; bar: number };
+	const withBar = (rows: (typeof soldProducts)[number][]): ProdRow[] => {
+		const max = Math.max(1, ...rows.map((r) => r[prodSort]));
+		return rows.map((r) => ({ ...r, bar: (r[prodSort] / max) * 100 }));
+	};
+	const PROD_LIMIT = 50;
+	/** 50 terlaris */
+	const topProducts = $derived(withBar(soldProducts.slice(0, PROD_LIMIT)));
+	/**
+	 * 50 tidak terlaris: model yang MASIH ADA STOKNYA di toko EQUALTREV, terjual paling sedikit dulu (termasuk yang tidak
+	 * terjual sama sekali), lalu stok terbanyak. Ikut filter kategori; tidak ikut filter customer & jenis bayar (stok milik toko).
+	 */
+	const bottomProducts = $derived.by<ProdRow[]>(() => {
+		const rows = (produksi?.models ?? [])
+			.filter((m) => m[5] > 0 && (!category || m[2] === category))
+			.map(([model, name, cat, qty, amount, stock]) => ({ name, cat, qty, amount, model, stock, cover: coverOf(stock, qty) }))
+			.sort((a, b) => a[prodSort] - b[prodSort] || b.stock - a.stock)
+			.slice(0, PROD_LIMIT);
+		const max = Math.max(1, ...rows.map((r) => r.stock));
+		return rows.map((r) => ({ ...r, bar: (r.stock / max) * 100 }));
+	});
+	const stockedCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && (!category || m[2] === category)).length);
+	const unsoldCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && m[3] <= 0 && (!category || m[2] === category)).length);
+	let prodTab = $state<'top' | 'bottom'>('top');
+	const prodList = $derived(prodTab === 'top' ? topProducts : bottomProducts);
+	let prodOpen = $state(false);
 
 	/* foto produk (folder PRODUK_FOTO_DIR): hanya untuk pengguna dengan akses menu Produk */
 	const canFoto = $derived(auth.can('/inventory/master/produk'));
@@ -261,6 +326,426 @@
 		return out.slice(0, 4);
 	});
 
+	/* ---------------- analisa total penjualan (popup Analisa Total Penjualan, tab Analisa; ikut filter) ---------------- */
+	type Note = { tone: 'up' | 'down' | 'info'; lead: string; text: string };
+	const pctText = (v: number) => `${num(Math.round(Math.abs(v) * 10) / 10)}%`;
+	const signed = (v: number | null) => (v == null ? '' : `${v >= 0 ? '+' : '−'}${pctText(v)}`);
+	const bucketText = (i: number) => (per.size === 1 ? dLong.format(dt(bs[i].from)) : `${dShort.format(dt(bs[i].from))} – ${dShort.format(dt(bs[i].to))}`);
+	const analysis = $derived.by<Note[]>(() => {
+		const out: Note[] = [];
+		if (!s.sales && !p.sales) return out;
+		const prevName = per.prevLabel.toLowerCase();
+
+		// 1. total vs pembanding
+		const change = pctChange(s.sales, p.sales);
+		const diff = s.sales - p.sales;
+		if (change == null) out.push({ tone: 'info', lead: `Total ${short(s.sales)}`, text: `— belum ada penjualan pada ${prevName} untuk dibandingkan.` });
+		else if (Math.abs(change) < 1) out.push({ tone: 'info', lead: `Stabil di ${short(s.sales)}`, text: `— hampir sama dengan ${prevName} (${short(p.sales)}).` });
+		else
+			out.push({
+				tone: diff >= 0 ? 'up' : 'down',
+				lead: `${diff >= 0 ? 'Naik' : 'Turun'} ${pctText(change)} (${diff >= 0 ? '+' : '−'}${short(Math.abs(diff))})`,
+				text: `dari ${short(p.sales)} pada ${prevName} menjadi ${short(s.sales)}.`
+			});
+
+		// 2. penyebab: jumlah transaksi vs nilai per transaksi
+		if (s.trx) {
+			const avg = s.sales / s.trx;
+			const pAvg = p.trx ? p.sales / p.trx : 0;
+			const trxChange = pctChange(s.trx, p.trx);
+			const avgChange = pctChange(avg, pAvg);
+			const detail = `${num(s.trx)} transaksi${trxChange != null ? ` (${signed(trxChange)})` : ''}, rata-rata ${short(avg)} per transaksi${avgChange != null ? ` (${signed(avgChange)})` : ''}.`;
+			const lead =
+				change == null || trxChange == null || avgChange == null || Math.abs(change) < 1
+					? 'Transaksi:'
+					: Math.abs(trxChange) >= Math.abs(avgChange)
+						? `Terutama karena jumlah transaksi ${trxChange >= 0 ? 'naik' : 'turun'}:`
+						: `Terutama karena nilai per transaksi ${avgChange >= 0 ? 'naik' : 'turun'}:`;
+			out.push({ tone: 'info', lead, text: detail });
+		}
+
+		// 3. rata-rata harian & hari aktif
+		const nDays = days(per.from, per.to);
+		const active = per.size === 1 ? series.filter((x) => x.sales > 0).length : 0;
+		if (nDays > 1)
+			out.push({
+				tone: 'info',
+				lead: `Rata-rata ${short(s.sales / nDays)} per hari`,
+				text: per.size === 1 ? `— ada penjualan di ${num(active)} dari ${num(nDays)} hari.` : `selama ${num(nDays)} hari.`
+			});
+
+		// 4. tertinggi & terendah
+		const idx = series.map((x, i) => [x.sales, i] as const).filter(([v]) => v > 0);
+		if (idx.length > 1) {
+			const hi = idx.reduce((a, b) => (b[0] > a[0] ? b : a));
+			const lo = idx.reduce((a, b) => (b[0] < a[0] ? b : a));
+			out.push({ tone: 'info', lead: `Tertinggi ${bucketText(hi[1])}`, text: `(${short(hi[0])}), terendah ${bucketText(lo[1])} (${short(lo[0])}).` });
+		}
+
+		// 5. arah tren dalam periode: paruh awal vs paruh akhir
+		if (series.length >= 4) {
+			const half = Math.floor(series.length / 2);
+			const sum = (xs: typeof series) => xs.reduce((t, x) => t + x.sales, 0) / Math.max(1, xs.length);
+			const a = sum(series.slice(0, half));
+			const b = sum(series.slice(series.length - half));
+			const t = pctChange(b, a);
+			if (t != null && Math.abs(t) >= 5)
+				out.push({ tone: t >= 0 ? 'up' : 'down', lead: `Tren ${t >= 0 ? 'menguat' : 'melemah'}`, text: `— paruh akhir periode ${pctText(t)} ${t >= 0 ? 'lebih tinggi' : 'lebih rendah'} dari paruh awal.` });
+			else if (t != null) out.push({ tone: 'info', lead: 'Tren stabil', text: '— paruh awal dan akhir periode relatif sama.' });
+		}
+
+		// 6. kontribusi customer terbesar
+		const topCh = chRows[0];
+		if (!channel && topCh && chRows.length > 1 && topCh.share >= 1)
+			out.push({ tone: 'info', lead: `${topCh.name} menyumbang ${pctText(topCh.share)}`, text: `dari total penjualan (${short(topCh.st.sales)}).` });
+
+		// 7. proyeksi akhir bulan (periode bulan berjalan)
+		if (from === monthStart(T) && to === T && month?.projected) {
+			const vsLast = month.last ? pctChange(month.projected, month.last) : null;
+			out.push({
+				tone: vsLast == null ? 'info' : vsLast >= 0 ? 'up' : 'down',
+				lead: `Proyeksi akhir bulan ${short(month.projected)}`,
+				text: vsLast == null ? 'dengan laju harian saat ini.' : `— ${pctText(vsLast)} ${vsLast >= 0 ? 'di atas' : 'di bawah'} bulan lalu (${short(month.last)}).`
+			});
+		}
+		return out;
+	});
+
+	/* ---------------- permasalahan & solusi total penjualan (tab di popup Analisa Total Penjualan; ikut filter) ---------------- */
+	type Issue = { level: 'high' | 'medium'; lead: string; text: string; fix: string[] };
+	const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+	const problems = $derived.by<Issue[]>(() => {
+		const out: Issue[] = [];
+		if (!s.sales && !p.sales) return out;
+		const prevName = per.prevLabel.toLowerCase();
+		const lvl = (v: number, high: number): Issue['level'] => (Math.abs(v) >= high ? 'high' : 'medium');
+
+		// 1. total turun
+		const change = pctChange(s.sales, p.sales);
+		if (change != null && change <= -5)
+			out.push({
+				level: lvl(change, 20),
+				lead: `Penjualan turun ${pctText(change)}`,
+				text: `dibanding ${prevName} (${short(p.sales)} → ${short(s.sales)}).`,
+				fix: [
+					`Kejar selisih ${short(p.sales - s.sales)}: lihat kategori & customer yang turun paling besar (klik kartu ini untuk rincian kategori).`,
+					'Hubungi customer langganan yang belum belanja di periode ini.',
+					'Pastikan stok produk laris tersedia di toko.'
+				]
+			});
+
+		// 2. jumlah transaksi turun
+		const trxChange = pctChange(s.trx, p.trx);
+		if (trxChange != null && trxChange <= -10)
+			out.push({
+				level: lvl(trxChange, 30),
+				lead: `Jumlah transaksi turun ${pctText(trxChange)}`,
+				text: `(${num(p.trx)} → ${num(s.trx)} transaksi).`,
+				fix: ['Tingkatkan jumlah pembeli: promo yang menarik kunjungan dan info produk baru ke customer.', 'Follow-up customer yang biasanya rutin belanja tapi belum bertransaksi.']
+			});
+
+		// 3. nilai per transaksi turun
+		const avgNow = s.trx ? s.sales / s.trx : 0;
+		const avgPrev = p.trx ? p.sales / p.trx : 0;
+		const avgChange = s.trx && p.trx ? pctChange(avgNow, avgPrev) : null;
+		if (avgChange != null && avgChange <= -10)
+			out.push({
+				level: lvl(avgChange, 30),
+				lead: `Nilai per transaksi turun ${pctText(avgChange)}`,
+				text: `(${short(avgPrev)} → ${short(avgNow)}) — pembeli belanja lebih sedikit per nota.`,
+				fix: [
+					`Dorong pembelian lebih besar per nota: paket bundling, diskon minimal belanja, atau harga grosir bertingkat.`,
+					`Bila nilai per nota kembali ke ${short(avgPrev)}, penjualan periode ini setara ${short(avgPrev * s.trx)} (+${short(avgPrev * s.trx - s.sales)}).`
+				]
+			});
+
+		// 4–5. jenis bayar: masih BOOKING / dijual kredit (tidak relevan bila difilter jenis bayar)
+		if (!payment && s.sales > 0) {
+			const byPay = new Map<string, number>();
+			for (const r of cur.rows) byPay.set(r.payment.toUpperCase(), (byPay.get(r.payment.toUpperCase()) ?? 0) + r.amount);
+			const booking = byPay.get('BOOKING') ?? 0;
+			const utang = byPay.get('UTANG') ?? 0;
+			const bShare = (booking / s.sales) * 100;
+			const uShare = (utang / s.sales) * 100;
+			if (bShare >= 20)
+				out.push({
+					level: lvl(bShare, 50),
+					lead: `${pctText(bShare)} penjualan masih BOOKING`,
+					text: `(${short(booking)}) — belum menjadi penjualan yang dibayar.`,
+					fix: [
+						`Follow-up booking senilai ${short(booking)} agar segera dibayar atau diproses.`,
+						'Tetapkan batas waktu booking dan batalkan booking yang kedaluwarsa agar stok tidak tertahan.'
+					]
+				});
+			if (uShare >= 30)
+				out.push({
+					level: lvl(uShare, 60),
+					lead: `${pctText(uShare)} dijual kredit (UTANG)`,
+					text: `(${short(utang)}) — menambah piutang customer, perlu dipantau penagihannya.`,
+					fix: [
+						'Tagih piutang yang jatuh tempo — lihat daftarnya di Rekap Hutang Customer di dashboard ini.',
+						'Batasi penjualan kredit untuk customer yang sisa hutangnya besar.',
+						'Tawarkan potongan untuk pembayaran tunai / transfer langsung.'
+					]
+				});
+		}
+
+		// 6. hari tanpa penjualan (hari libur rutin — hari yang kosong di ≥ 75% kemunculannya dalam periode — tidak dihitung)
+		if (per.size === 1 && series.length >= 7) {
+			const dow = (i: number) => dt(bs[i].from).getDay();
+			const closed = new Set<number>();
+			for (let d = 0; d < 7; d++) {
+				const idx = bs.map((_, i) => i).filter((i) => dow(i) === d);
+				if (idx.length >= 2 && idx.filter((i) => series[i].sales <= 0).length / idx.length >= 0.75) closed.add(d);
+			}
+			const empty = bs.map((_, i) => i).filter((i) => series[i].sales <= 0 && !closed.has(dow(i)) && bs[i].from <= T);
+			if (empty.length) {
+				const list = empty.slice(0, 4).map((i) => dShort.format(dt(bs[i].from))).join(', ') + (empty.length > 4 ? `, +${empty.length - 4} lagi` : '');
+				const closedText = closed.size ? ` (di luar hari ${[...closed].map((d) => DAY_NAMES[d]).join(' & ')} yang biasanya libur)` : '';
+				const daily = s.sales / Math.max(1, series.filter((x) => x.sales > 0).length);
+				out.push({
+					level: empty.length >= 3 ? 'high' : 'medium',
+					lead: `${num(empty.length)} hari kerja tanpa penjualan`,
+					text: `${closedText}: ${list}.`,
+					fix: [
+						`Cek apakah toko buka pada tanggal ${list} atau transaksinya belum diinput.`,
+						`Pastikan penjualan diinput setiap hari. Satu hari penjualan rata-rata bernilai sekitar ${short(daily)}.`
+					]
+				});
+			}
+		}
+
+		// 7. bergantung pada satu hari
+		const vals = series.map((x) => x.sales);
+		const hiIdx = vals.indexOf(Math.max(...vals));
+		const hiShare = s.sales ? (vals[hiIdx] / s.sales) * 100 : 0;
+		if (series.length >= 7 && hiShare >= 20)
+			out.push({
+				level: 'medium',
+				lead: `Bergantung pada ${per.size === 1 ? 'satu hari' : 'satu minggu'}`,
+				text: `— ${bucketText(hiIdx)} saja menyumbang ${pctText(hiShare)} dari total.`,
+				fix: [`Cek transaksi ${bucketText(hiIdx)}: bila order borongan, jadwalkan follow-up rutin ke customer tersebut.`, 'Buat promo di hari-hari sepi agar penjualan lebih merata.']
+			});
+
+		// 8. bergantung pada satu customer
+		const topCh = chRows[0];
+		if (!channel && topCh && chRows.length > 1 && topCh.share >= 40)
+			out.push({
+				level: lvl(topCh.share, 60),
+				lead: `Bergantung pada ${topCh.name}`,
+				text: `— menyumbang ${pctText(topCh.share)} dari total penjualan.`,
+				fix: [`Jaga hubungan dengan ${topCh.name}, tapi tambah customer grosir lain agar risiko tidak terpusat.`, 'Aktifkan kembali customer lama yang sudah jarang belanja.']
+			});
+
+		// 9. tren melemah dalam periode
+		if (series.length >= 4) {
+			const half = Math.floor(series.length / 2);
+			const mean = (xs: typeof series) => xs.reduce((t, x) => t + x.sales, 0) / Math.max(1, xs.length);
+			const t = pctChange(mean(series.slice(series.length - half)), mean(series.slice(0, half)));
+			if (t != null && t <= -10)
+				out.push({
+					level: lvl(t, 30),
+					lead: 'Penjualan melemah di akhir periode',
+					text: `— paruh akhir ${pctText(t)} lebih rendah dari paruh awal.`,
+					fix: ['Cari penyebab penurunan di paruh akhir (stok habis, harga, atau customer besar berhenti order).', 'Siapkan promo atau follow-up customer untuk mendorong penjualan pekan berikutnya.']
+				});
+		}
+
+		// 10. proyeksi di bawah bulan lalu
+		if (from === monthStart(T) && to === T && month?.projected && month.last) {
+			const v = pctChange(month.projected, month.last)!;
+			if (v < 0) {
+				const d = new Date(T + 'T00:00:00');
+				const left = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() - d.getDate();
+				out.push({
+					level: lvl(v, 20),
+					lead: `Proyeksi akhir bulan ${pctText(v)} di bawah bulan lalu`,
+					text: `(${short(month.projected)} vs ${short(month.last)}).`,
+					fix: [
+						left > 0
+							? `Untuk menyamai bulan lalu, perlu sekitar ${short((month.last - month.mtd) / left)} per hari di ${num(left)} hari tersisa (saat ini rata-rata ${short(month.mtd / d.getDate())} per hari).`
+							: `Bulan ini ditutup ${short(month.last - month.mtd)} di bawah bulan lalu; susun target & promo untuk bulan depan.`
+					]
+				});
+			}
+		}
+
+		// 11. kategori yang turun tajam
+		if (!category && p.sales > 0) {
+			const byCat = (rows: typeof cur.rows) => rows.reduce((m, r) => m.set(r.cat, (m.get(r.cat) ?? 0) + r.amount), new Map<string, number>());
+			const now = byCat(cur.rows);
+			const before = byCat(prev.rows);
+			const drops = [...before]
+				.filter(([, v]) => v / p.sales >= 0.05)
+				.map(([c, v]) => ({ c, v, n: now.get(c) ?? 0, ch: pctChange(now.get(c) ?? 0, v)! }))
+				.filter((x) => x.ch <= -25)
+				.sort((a, b) => b.v - b.n - (a.v - a.n))
+				.slice(0, 2);
+			for (const d of drops)
+				out.push({
+					level: lvl(d.ch, 50),
+					lead: `Kategori ${d.c} turun ${pctText(d.ch)}`,
+					text: `(${short(d.v)} → ${short(d.n)}).`,
+					fix: [`Cek stok, harga, dan model terbaru kategori ${d.c}; tampilkan & promosikan kembali produk terlarisnya.`]
+				});
+		}
+
+		return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'high' ? -1 : 1)).slice(0, 6);
+	});
+	/* ---------------- analisa, permasalahan & solusi stok toko (popup dari kartu Stok Toko) ---------------- */
+	/** stok akhir periode + penjualan periode yang sama (semua customer & jenis bayar), per kategori */
+	const stockBase = $derived.by(() => {
+		if (!stockNow || !stock || !data) return null;
+		const rows = data.pick(per.from, per.to, '', '', '').rows;
+		const byCat = new Map<string, number>();
+		let soldQty = 0;
+		let soldAmt = 0;
+		for (const r of rows) {
+			soldQty += r.qty;
+			soldAmt += r.amount;
+			byCat.set(r.cat, (byCat.get(r.cat) ?? 0) + r.qty);
+		}
+		const nDays = days(per.from, per.to);
+		const daily = soldQty / nDays;
+		const cats = stock.categories.map((c) => {
+			const sold = byCat.get(c.name) ?? 0;
+			return { ...c, sold, cover: sold > 0 ? c.qty / (sold / nDays) : null };
+		});
+		return { soldQty, soldAmt, nDays, daily, cover: daily > 0 ? stockNow.qty / daily : null, cats };
+	});
+	const dayText = (n: number) => `±${num(Math.round(n))} hari`;
+	const stockAnalysis = $derived.by<Note[]>(() => {
+		const out: Note[] = [];
+		const b = stockBase;
+		if (!b || !stockNow) return out;
+		out.push({ tone: 'info', lead: `Stok ${num(stockNow.qty)} pcs senilai ${short(stockNow.nilai)}`, text: `di toko EQUALTREV per ${fdate(per.to)} (nilai dihitung dari harga jual).` });
+		if (b.cover != null)
+			out.push({
+				tone: b.cover > 90 || b.cover < 14 ? 'down' : 'up',
+				lead: `Cukup untuk ${dayText(b.cover)} penjualan`,
+				text: `— rata-rata terjual ${num(Math.round(b.daily * 10) / 10)} pcs per hari selama ${num(b.nDays)} hari terakhir.`
+			});
+		else out.push({ tone: 'down', lead: 'Belum ada barang terjual', text: 'pada periode ini, jadi daya tahan stok belum bisa dihitung.' });
+		if (b.soldQty + stockNow.qty > 0) {
+			const st = (b.soldQty / (b.soldQty + Math.max(0, stockNow.qty))) * 100;
+			out.push({ tone: 'info', lead: `${pctText(st)} barang terjual`, text: `dari barang yang tersedia (${num(b.soldQty)} pcs terjual, ${num(stockNow.qty)} pcs tersisa).` });
+		}
+		if (b.soldAmt > 0) out.push({ tone: 'info', lead: `Nilai stok ${num(Math.round((stockNow.nilai / b.soldAmt) * 10) / 10)}× penjualan periode ini`, text: `(${short(stockNow.nilai)} vs ${short(b.soldAmt)}).` });
+		const top = b.cats.filter((c) => c.nilai > 0).sort((x, y) => y.nilai - x.nilai)[0];
+		if (top && stockNow.nilai > 0) out.push({ tone: 'info', lead: `${top.name} paling banyak di stok`, text: `— ${pctText((top.nilai / stockNow.nilai) * 100)} dari nilai stok (${num(top.qty)} pcs).` });
+		const fast = b.cats.filter((c) => c.sold > 0 && c.qty > 0).sort((x, y) => y.sold / (y.sold + y.qty) - x.sold / (x.sold + x.qty))[0];
+		if (fast && fast !== top) out.push({ tone: 'up', lead: `${fast.name} paling cepat laku`, text: `— ${num(fast.sold)} pcs terjual, sisa ${num(fast.qty)} pcs${fast.cover != null ? ` (${dayText(fast.cover)})` : ''}.` });
+		return out;
+	});
+	const stockProblems = $derived.by<Issue[]>(() => {
+		const out: Issue[] = [];
+		const b = stockBase;
+		if (!b || !stockNow) return out;
+		const names = (xs: { name: string }[], n = 3) => xs.slice(0, n).map((x) => x.name).join(', ') + (xs.length > n ? `, +${xs.length - n} lagi` : '');
+
+		// stok minus = mutasi belum/salah input
+		const minus = b.cats.filter((c) => c.qty < 0).sort((x, y) => x.qty - y.qty);
+		if (minus.length || stockNow.qty < 0)
+			out.push({
+				level: 'high',
+				lead: minus.length ? `Stok minus di ${num(minus.length)} kategori` : 'Total stok minus',
+				text: minus.length ? `: ${minus.slice(0, 3).map((c) => `${c.name} (${num(c.qty)} pcs)`).join(', ')}${minus.length > 3 ? `, +${minus.length - 3} lagi` : ''}.` : `(${num(stockNow.qty)} pcs).`,
+				fix: ['Cek transaksi terima barang, retur, dan penjualan kategori tersebut yang belum atau salah diinput.', 'Lakukan stok opname untuk mencocokkan stok di sistem dengan stok fisik.']
+			});
+
+		// tidak ada penjualan sama sekali
+		if (b.soldQty <= 0 && stockNow.qty > 0)
+			out.push({
+				level: 'high',
+				lead: 'Stok tidak bergerak',
+				text: `— ${num(stockNow.qty)} pcs (${short(stockNow.nilai)}) tanpa penjualan selama ${num(b.nDays)} hari.`,
+				fix: ['Pastikan penjualan toko sudah diinput.', 'Bila memang tidak ada penjualan: buat promo dan evaluasi produk yang dipajang.']
+			});
+
+		// stok berlebih / menipis
+		if (b.cover != null && b.cover > 90) {
+			const big = b.cats.filter((c) => c.nilai > 0).sort((x, y) => y.nilai - x.nilai);
+			out.push({
+				level: b.cover > 180 ? 'high' : 'medium',
+				lead: `Stok berlebih (${dayText(b.cover)})`,
+				text: `— jauh di atas kebutuhan penjualan ${num(Math.round(b.daily * 10) / 10)} pcs per hari; modal tertahan ${short(stockNow.nilai)}.`,
+				fix: [
+					'Tahan atau kurangi kiriman barang baru ke toko sampai stok turun.',
+					`Adakan promo/diskon untuk kategori dengan stok terbesar: ${names(big)}.`,
+					'Pindahkan sebagian stok ke channel lain (mis. toko online) atau retur ke gudang.'
+				]
+			});
+		} else if (b.cover != null && b.cover < 14) {
+			const urgent = b.cats.filter((c) => c.cover != null && c.qty >= 0).sort((x, y) => (x.cover ?? 0) - (y.cover ?? 0));
+			out.push({
+				level: b.cover < 7 ? 'high' : 'medium',
+				lead: `Stok menipis (${dayText(b.cover)})`,
+				text: '— berisiko kehabisan barang sebelum kiriman berikutnya.',
+				fix: ['Segera kirim atau beli ulang produk yang laris.', `Dahulukan kategori yang paling cepat habis: ${names(urgent)}.`]
+			});
+		}
+
+		// kategori tidak laku
+		const dead = b.cats.filter((c) => c.qty > 0 && c.sold <= 0 && stockNow.nilai > 0 && c.nilai / stockNow.nilai >= 0.02).sort((x, y) => y.nilai - x.nilai);
+		if (dead.length) {
+			const v = dead.reduce((t, c) => t + c.nilai, 0);
+			const share = stockNow.nilai > 0 ? (v / stockNow.nilai) * 100 : 0;
+			out.push({
+				level: share >= 20 ? 'high' : 'medium',
+				lead: `${num(dead.length)} kategori tidak laku`,
+				text: `— tidak terjual sama sekali periode ini: ${names(dead)} (${short(v)}, ${pctText(share)} nilai stok).`,
+				fix: [`Buat promo atau bundling untuk ${names(dead, 2)}.`, 'Pertimbangkan retur ke gudang / supplier atau pindah ke toko lain.', 'Kurangi pembelian kategori tersebut sampai stoknya berkurang.']
+			});
+		}
+
+		// kategori hampir habis
+		const low = b.cats.filter((c) => c.cover != null && c.qty >= 0 && c.cover < 7).sort((x, y) => (x.cover ?? 0) - (y.cover ?? 0));
+		if (low.length && !(b.cover != null && b.cover < 14))
+			out.push({
+				level: 'medium',
+				lead: `${num(low.length)} kategori hampir habis`,
+				text: `: ${low.slice(0, 3).map((c) => `${c.name} (${dayText(c.cover!)})`).join(', ')}${low.length > 3 ? `, +${low.length - 3} lagi` : ''}.`,
+				fix: [`Kirim ulang ${names(low, 2)} lebih dulu sebelum stoknya kosong.`]
+			});
+
+		// perputaran lambat
+		if (b.soldQty > 0 && stockNow.qty > 0) {
+			const st = (b.soldQty / (b.soldQty + stockNow.qty)) * 100;
+			if (st < 10)
+				out.push({
+					level: 'medium',
+					lead: 'Perputaran stok lambat',
+					text: `— hanya ${pctText(st)} barang tersedia yang terjual periode ini.`,
+					fix: ['Fokuskan pajangan & promosi pada produk yang laku.', 'Evaluasi model / ukuran yang jarang terjual sebelum memesan lagi.']
+				});
+		}
+		return out.sort((x, y) => (x.level === y.level ? 0 : x.level === 'high' ? -1 : 1)).slice(0, 6);
+	});
+
+	/** bagian yang dibuka di popup (tombol Analisa / Permasalahan / Solusi di kartu Total Penjualan & Stok Toko) */
+	type SalesTab = 'analisa' | 'masalah' | 'solusi';
+	const SALES_TABS: { k: SalesTab; l: string }[] = [
+		{ k: 'analisa', l: 'Analisa' },
+		{ k: 'masalah', l: 'Permasalahan' },
+		{ k: 'solusi', l: 'Solusi' }
+	];
+	type InsightKind = 'sales' | 'stock';
+	const INSIGHT_TITLES: Record<InsightKind, Record<SalesTab, string>> = {
+		sales: { analisa: 'Analisa Total Penjualan', masalah: 'Permasalahan Penjualan', solusi: 'Solusi Penjualan' },
+		stock: { analisa: 'Analisa Stok Toko', masalah: 'Permasalahan Stok Toko', solusi: 'Solusi Stok Toko' }
+	};
+	let insightKind = $state<InsightKind>('sales');
+	const iNotes = $derived(insightKind === 'sales' ? analysis : stockAnalysis);
+	const iIssues = $derived(insightKind === 'sales' ? problems : stockProblems);
+	let salesTab = $state<SalesTab>('analisa');
+	/** popup Analisa Total Penjualan (klik kartu Total Penjualan) */
+	let salesOpen = $state(false);
+	function openInsight(kind: InsightKind, k: SalesTab) {
+		insightKind = kind;
+		salesTab = k;
+		salesOpen = true;
+	}
+
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
 	const filtered = $derived(!!channel || !!category || !!payment);
 	const shortDate = (s: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(s + 'T00:00:00')).replace(/\./g, '');
@@ -285,14 +770,16 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string)}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet, sparkFmt?: (v: number) => string, sparkPrev?: number[])}
 	{@const Icon = icon}
+	{#if extra}<div class="card flex min-w-0 flex-col overflow-hidden">{@render kpiBody()}{@render extra()}</div>{:else}{@render kpiBody()}{/if}
+	{#snippet kpiBody()}
 	<!-- svelte-ignore a11y_no_static_element_interactions (menjadi <button> bila onclick ada) -->
 	<svelte:element
 		this={onclick ? 'button' : 'div'}
 		type={onclick ? 'button' : undefined}
 		{onclick}
-		class="card relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {onclick ? 'w-full cursor-pointer text-left transition hover:border-stone-300 hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none dark:hover:border-stone-600' : ''}"
+		class="{extra ? 'flex-1' : 'card'} relative flex min-w-0 flex-col overflow-hidden p-3.5 sm:p-4 {onclick ? `w-full cursor-pointer text-left transition focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none ${extra ? 'hover:bg-stone-50/70 dark:hover:bg-stone-800/30' : 'hover:border-stone-300 hover:shadow-md dark:hover:border-stone-600'}` : ''}"
 	>
 		<div class="flex items-start gap-3">
 			<span class="hidden size-10 shrink-0 place-items-center rounded-xl sm:grid" style="background:color-mix(in oklab, {color} 13%, transparent);color:{color}"><Icon class="size-5" /></span>
@@ -306,9 +793,113 @@
 			<Delta value={delta} {upGood} />
 			<span class="truncate text-stone-400">{foot ?? 'vs ' + per.prevLabel.toLowerCase()}</span>
 		</div>
-		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} /></div>
-		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">Detail <ChevronRight class="size-3" /></span>{/if}
+		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} labels={sparkFmt ? sparkLabels : undefined} fmt={sparkFmt} prev={sparkPrev} prevLabel={per.prevLabel} /></div>
+		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">{action} <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
+	{/snippet}
+{/snippet}
+
+<!-- tombol Analisa / Permasalahan / Solusi di bawah kartu (terpisah dari klik kartu / tombol Detail) -->
+{#snippet insightButtons(kind: InsightKind, notes: Note[], issues: Issue[])}
+	<div class="grid grid-cols-3 divide-x divide-stone-100 border-t border-stone-100 dark:divide-stone-800 dark:border-stone-800">
+		{#each SALES_TABS as t (t.k)}
+			{@const n = t.k === 'analisa' ? notes.length : issues.length}
+			<button
+				type="button"
+				onclick={() => openInsight(kind, t.k)}
+				class="flex min-w-0 items-center justify-center gap-1 px-1.5 py-2 text-[11px] font-medium text-stone-600 transition hover:bg-stone-50 hover:text-stone-900 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none focus-visible:ring-inset sm:text-xs dark:text-stone-300 dark:hover:bg-stone-800/40 dark:hover:text-stone-100"
+			>
+				{#if t.k === 'analisa'}<Sparkles class="size-3.5 shrink-0 text-brand-500" />{:else if t.k === 'masalah'}<TriangleAlert class="size-3.5 shrink-0 text-amber-500" />{:else}<Lightbulb class="size-3.5 shrink-0 text-emerald-500" />{/if}
+				<span class="truncate">{t.l}</span>
+				{#if n}<span class="shrink-0 rounded-full px-1 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : t.k === 'solusi' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'}">{n}</span>{/if}
+			</button>
+		{/each}
+	</div>
+{/snippet}
+{#snippet salesAnalysisButton()}{@render insightButtons('sales', analysis, problems)}{/snippet}
+
+<!-- isi popup Analisa Total Penjualan: tab Analisa / Permasalahan / Solusi -->
+{#snippet salesInsightsBody()}
+	<div class="flex min-w-0 flex-col">
+		<div>
+			{#if salesTab === 'analisa'}
+				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each iNotes as a (a.lead)}
+						<li class="flex gap-2.5 py-2 first:pt-0 last:pb-0">
+							<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
+							<p class="text-stone-600 dark:text-stone-300">
+								<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
+								{a.text}
+							</p>
+						</li>
+					{/each}
+				</ul>
+			{:else if !iIssues.length}
+				<p class="flex items-center gap-2 py-2 text-sm text-emerald-700 dark:text-emerald-400">
+					<CircleCheck class="size-4 shrink-0" />
+					{salesTab === 'masalah' ? 'Tidak ditemukan masalah berarti pada periode ini.' : `Tidak ada yang perlu diperbaiki. Pertahankan kinerja ${insightKind === 'sales' ? 'penjualan' : 'stok'} saat ini.`}
+				</p>
+			{:else if salesTab === 'masalah'}
+				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each iIssues as m (m.lead)}
+						<li class="flex gap-2.5 py-2 first:pt-0 last:pb-0">
+							<span class="mt-0.5 w-12 shrink-0 rounded px-1 text-center text-[10px] leading-4 font-semibold uppercase {m.level === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'}">{m.level === 'high' ? 'Tinggi' : 'Sedang'}</span>
+							<p class="text-stone-600 dark:text-stone-300"><b class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</b> {m.text}</p>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<ol class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each iIssues as m, i (m.lead)}
+						<li class="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
+							<span class="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-100 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">{i + 1}</span>
+							<div class="min-w-0">
+								<p class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</p>
+								<ul class="mt-1 list-disc space-y-0.5 pl-4 text-stone-600 marker:text-stone-300 dark:text-stone-300 dark:marker:text-stone-600">
+									{#each m.fix as f (f)}<li>{f}</li>{/each}
+								</ul>
+							</div>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	</div>
+{/snippet}
+
+<!-- satu baris daftar produk terlaris / tidak terlaris -->
+{#snippet prodRow(r: ProdRow, i: number)}
+	<li class="flex items-center gap-3 rounded-xl px-1 py-1.5">
+		<span class="grid size-7 shrink-0 place-items-center rounded-lg text-xs font-semibold tabular-nums {i === 0 ? (prodTab === 'top' ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-rose-600 text-white dark:bg-rose-500') : 'bg-stone-100 text-stone-500 dark:bg-stone-800'}">{i + 1}</span>
+		{#if canFoto}
+			{#if hasFoto(r.model)}
+				<button type="button" class="size-11 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100 transition hover:ring-2 hover:ring-brand-400 dark:border-stone-700 dark:bg-stone-800" onclick={() => openFoto(r.name, r.model)} aria-label="Lihat foto {r.name}">
+					<img src="/api/produk-foto/{encodeURIComponent(r.model)}/utama" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
+				</button>
+			{:else}
+				<span class="grid size-11 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-300 dark:bg-stone-800 dark:text-stone-600" aria-hidden="true"><ImageOff class="size-4" /></span>
+			{/if}
+		{/if}
+		<div class="min-w-0 flex-1">
+			<div class="flex items-baseline justify-between gap-3">
+				<span class="truncate text-sm font-medium">{r.name}</span>
+				<span class="shrink-0 text-sm font-medium tabular-nums">
+					{#if prodTab === 'bottom' && r.qty <= 0}<span class="text-rose-600 dark:text-rose-400">Tidak terjual</span>{:else}{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}{/if}
+				</span>
+			</div>
+			<div class="mt-1 flex items-center gap-2">
+				<span class="inline-flex w-24 shrink-0 items-center gap-1.5 truncate text-[11px] text-stone-400"><span class="size-2 rounded-[2px]" style="background:{catColor(r.cat)}"></span>{r.cat}</span>
+				<div class="h-1.5 flex-1 rounded-full" style="background:var(--viz-grid)" title={prodTab === 'top' ? 'Penjualan' : 'Stok'}><div class="h-1.5 rounded-full" style="width:{r.bar}%;background:{prodTab === 'top' ? 'var(--viz-1)' : 'var(--viz-muted)'}"></div></div>
+				<span class="shrink-0 text-right text-[11px] text-stone-400 tabular-nums">
+					{#if prodTab === 'top'}{prodSort === 'qty' ? short(r.amount) : num(r.qty) + ' pcs'} · {/if}
+					{#if r.stock == null}<span class="text-stone-300 dark:text-stone-600">stok …</span>
+					{:else}<span class={r.stock <= 0 ? 'font-medium text-rose-600 dark:text-rose-400' : r.cover != null && r.cover < 14 ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-stone-500 dark:text-stone-400'}
+							>stok {num(r.stock)}{r.stock <= 0 ? ' (habis)' : r.cover != null ? ` · ±${num(Math.round(r.cover))} hr` : ''}</span
+						>{/if}
+				</span>
+			</div>
+		</div>
+	</li>
 {/snippet}
 
 <!-- kepala -->
@@ -356,9 +947,10 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`)}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined, short, prevSeries.map((x) => x.sales))}
 		{#if showStock}
-			<div class="card min-w-0 p-3.5 sm:p-4">
+			<div class="card flex min-w-0 flex-col overflow-hidden">
+			<div class="flex-1 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
 					<p class="text-xs text-stone-500">Stok Toko per {fdate(per.to)}</p>
 					{#if stockNow}
@@ -384,8 +976,10 @@
 					</div>
 				{/if}
 			</div>
+			{#if stockAnalysis.length}{@render insightButtons('stock', stockAnalysis, stockProblems)}{/if}
+			</div>
 		{/if}
-		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx))}
+		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx), undefined, true, undefined, undefined, 'Detail', undefined, (v) => `${num(v)} trx`, prevSeries.map((x) => x.trx))}
 		{#if month}
 			<div class="card flex min-w-0 flex-col p-3.5 sm:p-4">
 				<div class="flex items-start gap-3">
@@ -563,43 +1157,32 @@
 	</div>
 
 	<div class="mb-4 grid gap-4 xl:grid-cols-12">
-		<!-- produk terlaris -->
+		<!-- produk terlaris / tidak terlaris: 10 di kartu, 50 di popup Detail -->
 		<section class="card min-w-0 p-4 sm:p-5 xl:col-span-12">
-			<div class="mb-3 flex items-start justify-between gap-3">
-				<h2 class="font-medium">Produk Terlaris</h2>
-				{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+			<div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+				<h2 class="font-medium">{prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}</h2>
+				<div class="flex flex-wrap items-center gap-2">
+					{@render seg([{ key: 'top', label: 'Terlaris' }, { key: 'bottom', label: 'Tidak Terlaris' }], prodTab, (k) => (prodTab = k), 'Jenis daftar produk')}
+					{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+				</div>
 			</div>
 			<ol class="grid gap-x-10 gap-y-1 xl:grid-cols-2">
-				{#each topProducts as r, i (r.name)}
-					<li class="flex items-center gap-3 rounded-xl px-1 py-1.5">
-						<span class="grid size-7 shrink-0 place-items-center rounded-lg text-xs font-semibold {i === 0 ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-500 dark:bg-stone-800'}">{i + 1}</span>
-						{#if canFoto}
-							{#if hasFoto(r.model)}
-								<button type="button" class="size-11 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100 transition hover:ring-2 hover:ring-brand-400 dark:border-stone-700 dark:bg-stone-800" onclick={() => openFoto(r.name, r.model)} aria-label="Lihat foto {r.name}">
-									<img src="/api/produk-foto/{encodeURIComponent(r.model)}/utama" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
-								</button>
-							{:else}
-								<span class="grid size-11 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-300 dark:bg-stone-800 dark:text-stone-600" aria-hidden="true"><ImageOff class="size-4" /></span>
-							{/if}
-						{/if}
-						<div class="min-w-0 flex-1">
-							<div class="flex items-baseline justify-between gap-3">
-								<span class="truncate text-sm font-medium">{r.name}</span>
-								<span class="shrink-0 text-sm font-medium tabular-nums">{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}</span>
-							</div>
-							<div class="mt-1 flex items-center gap-2">
-								<span class="inline-flex w-24 shrink-0 items-center gap-1.5 truncate text-[11px] text-stone-400"><span class="size-2 rounded-[2px]" style="background:{catColor(r.cat)}"></span>{r.cat}</span>
-								<div class="h-1.5 flex-1 rounded-full" style="background:var(--viz-grid)"><div class="h-1.5 rounded-full" style="width:{r.bar}%;background:var(--viz-1)"></div></div>
-								<span class="w-24 shrink-0 text-right text-[11px] text-stone-400 tabular-nums">{prodSort === 'qty' ? short(r.amount) : num(r.qty) + ' pcs'}</span>
-							</div>
-						</div>
-					</li>
+				{#each prodList.slice(0, 10) as r, i (r.name)}
+					{@render prodRow(r, i)}
 				{:else}
-					<li class="py-10 text-center text-sm text-stone-400">Belum ada penjualan pada filter ini</li>
+					<li class="py-10 text-center text-sm text-stone-400">{prodTab === 'top' ? 'Belum ada penjualan pada filter ini' : produksiLoading ? 'Memuat stok…' : produksiError || 'Tidak ada model yang masih berstok'}</li>
 				{/each}
 			</ol>
+			{#if prodList.length > 10}
+				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
+					<p class="text-[11px] text-stone-400">{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · stok per {fdate(per.to)}</p>
+					<button type="button" class="btn btn-secondary btn-sm" onclick={() => (prodOpen = true)}>Detail · {num(prodList.length)} produk <ChevronRight class="size-3.5" /></button>
+				</div>
+			{/if}
 		</section>
 
+		<!-- persiapan produksi (di bawah produk terlaris) -->
+		<PersiapanProduksi data={produksi} loading={produksiLoading} error={produksiError} from={per.from} to={per.to} prevLabel={per.prevLabel} {periodText} />
 	</div>
 {/if}
 
@@ -618,6 +1201,29 @@
 </div>
 
 {#if data}
+	<Sheet bind:open={prodOpen} center size="lg" title="{num(prodList.length)} {prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}" subtitle="{periodText} · urut {prodSort === 'qty' ? 'qty' : 'nilai'}{filtered ? ' · mengikuti filter' : ''}">
+		<div class="sticky top-0 z-10 -mx-1 mb-2 flex flex-wrap gap-2 bg-white px-1 pb-2 dark:bg-stone-900">
+			{@render seg([{ key: 'top', label: 'Terlaris' }, { key: 'bottom', label: 'Tidak Terlaris' }], prodTab, (k) => (prodTab = k), 'Jenis daftar produk')}
+			{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+		</div>
+		<ol class="space-y-0.5">
+			{#each prodList as r, i (r.name)}
+				{@render prodRow(r, i)}
+			{/each}
+		</ol>
+		{#snippet footer()}
+			<p class="text-[11px] text-stone-400">{prodTab === 'bottom' ? `Hanya model yang masih ada stoknya · ${num(unsoldCount)} dari ${num(stockedCount)} tidak terjual` : ''} · stok per {fdate(per.to)}</p>
+			<div class="flex-1"></div>
+			<button type="button" class="btn btn-secondary" onclick={() => (prodOpen = false)}>Tutup</button>
+		{/snippet}
+	</Sheet>
+	<Sheet bind:open={salesOpen} center size="lg" title={INSIGHT_TITLES[insightKind][salesTab]} subtitle={insightKind === 'sales' ? `${periodText} · vs ${per.prevLabel.toLowerCase()}${filtered ? ' · mengikuti filter' : ''}` : `Posisi ${fdate(per.to)} · penjualan ${periodText} · semua toko EQUALTREV`}>
+		{@render salesInsightsBody()}
+		{#snippet footer()}
+			<div class="flex-1"></div>
+			<button type="button" class="btn btn-secondary" onclick={() => (salesOpen = false)}>Tutup</button>
+		{/snippet}
+	</Sheet>
 	<KategoriSheet bind:open={catOpen} {data} {per} {channel} {payment} channelName={channels.find((c) => c.id === channel)?.name ?? ''} {category} color={catColor} />
 	{#if stock}<StokKategoriSheet bind:open={stockCatOpen} {stock} date={per.to} />{/if}
 {/if}

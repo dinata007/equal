@@ -1,6 +1,7 @@
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request, sql } from './db.ts';
+import { EQUAL_TOKO_IDS } from './equal.ts';
 import { brandScope, brandWhere } from './master/service.ts';
 
 export interface TokoStockRow {
@@ -72,13 +73,13 @@ export async function tokoStockMutation(user: SessionUser, from: unknown, to: un
 		        @end date = DATEADD(DAY, 1, @pt);
 		SELECT CAST(CASE WHEN EXISTS (
 			SELECT 1 FROM S_AWAL_TOKO a
-			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store)
+			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		) THEN 1 ELSE 0 END AS bit) ready;
 
 		;WITH StoreOpening AS (
 			SELECT a.toko_id, a.produk_id, SUM(a.qty) qty
 			FROM S_AWAL_TOKO a
-			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store)
+			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.toko_id IN ${EQUAL_TOKO_IDS}
 			GROUP BY a.toko_id, a.produk_id
 		),
 		StoreIds AS (SELECT DISTINCT toko_id FROM StoreOpening),
@@ -164,15 +165,15 @@ export async function tokoStockCard(user: SessionUser, item: unknown, from: unkn
 
 		SELECT CAST(CASE WHEN EXISTS (
 			SELECT 1 FROM S_AWAL_TOKO a
-			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store)
+			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		) THEN 1 ELSE 0 END AS bit) ready,
 		ISNULL(SUM(a.qty), 0) opening
 		FROM S_AWAL_TOKO a
-		WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.produk_id = @item;
+		WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.toko_id IN ${EQUAL_TOKO_IDS} AND a.produk_id = @item;
 
 		;WITH StoreOpening AS (
 			SELECT a.toko_id FROM S_AWAL_TOKO a
-			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store)
+			WHERE CAST(a.periode AS date) = @anchor AND (@store = '' OR a.toko_id = @store) AND a.toko_id IN ${EQUAL_TOKO_IDS}
 			GROUP BY a.toko_id
 		)
 		SELECT CONVERT(char(10), g.tgl, 23) date,

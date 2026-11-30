@@ -19,8 +19,7 @@
 
 	// syarat sama dengan server (server tetap memeriksa ulang)
 	const checks = $derived([
-		{ ok: next.length >= 8, label: 'Minimal 8 karakter', msg: 'Password minimal 8 karakter' },
-		{ ok: !!next && !next.toLowerCase().includes(auth.user?.username.toLowerCase() ?? '\u0000'), label: 'Tidak memuat username', msg: 'Password tidak boleh memuat username' },
+		{ ok: next.length >= 3, label: 'Minimal 3 karakter', msg: 'Password minimal 3 karakter' },
 		{ ok: !!next && next !== current, label: 'Berbeda dari password lama', msg: 'Password baru harus berbeda dari password lama' },
 		{ ok: !!confirm && next === confirm, label: 'Konfirmasi sama', msg: 'Konfirmasi password tidak sama' }
 	]);
