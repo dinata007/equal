@@ -158,6 +158,8 @@
 			prev: vsBeli ? (purchaseSeries ? purchaseSeries[i] : null) : prevSeries[i] ? prevSeries[i][metric] : null
 		}))
 	);
+	/** label titik grafik kecil kartu KPI: tanggal (harian) atau awal minggu */
+	const sparkLabels = $derived(bs.map((b) => (per.size === 1 ? dShort.format(dt(b.from)) : `${dShort.format(dt(b.from))} – ${dShort.format(dt(b.to))}`)));
 	const metricFmt = $derived(metric === 'trx' && !vsBeli ? (v: number) => num(Math.round(v)) + ' trx' : short);
 	const purchaseTotal = $derived(purchaseSeries?.reduce((t, v) => t + v, 0) ?? 0);
 
@@ -567,7 +569,7 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet)}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet, sparkFmt?: (v: number) => string, sparkPrev?: number[])}
 	{@const Icon = icon}
 	{#if extra}<div class="card flex min-w-0 flex-col overflow-hidden">{@render kpiBody()}{@render extra()}</div>{:else}{@render kpiBody()}{/if}
 	{#snippet kpiBody()}
@@ -590,7 +592,7 @@
 			<Delta value={delta} {upGood} />
 			<span class="truncate text-stone-400">{foot ?? 'vs ' + per.prevLabel.toLowerCase()}</span>
 		</div>
-		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} /></div>
+		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} labels={sparkFmt ? sparkLabels : undefined} fmt={sparkFmt} prev={sparkPrev} prevLabel={per.prevLabel} /></div>
 		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">{action} <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
 	{/snippet}
@@ -708,7 +710,7 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined)}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined, short, prevSeries.map((x) => x.sales))}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
@@ -737,7 +739,7 @@
 				{/if}
 			</div>
 		{/if}
-		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx))}
+		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx), undefined, true, undefined, undefined, 'Detail', undefined, (v) => `${num(v)} trx`, prevSeries.map((x) => x.trx))}
 		{#if month}
 			<div class="card flex min-w-0 flex-col p-3.5 sm:p-4">
 				<div class="flex items-start gap-3">
