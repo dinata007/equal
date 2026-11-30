@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Kartu Analisa Persiapan Produksi (Dashboard, di bawah Produk Terlaris): dari penjualan periode yang dipilih
-	 * dan stok toko akhir periode, per kategori / bahan / warna / size / jenis / aplikasi / model.
+	 * dan stok toko akhir periode, per kategori / bahan / warna / size / jenis / aplikasi / supplier / model.
 	 * Kebutuhan 30 hari = rata-rata terjual per hari × 30 + cadangan 10%; saran produksi = kebutuhan − stok.
 	 */
 	import { Factory, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
@@ -72,6 +72,7 @@
 		{ k: 'size', l: 'Size' },
 		{ k: 'jenis', l: 'Jenis' },
 		{ k: 'aplikasi', l: 'Aplikasi' },
+		{ k: 'supplier', l: 'Supplier' },
 		{ k: 'model', l: 'Model' }
 	] as const;
 	type Tab = (typeof TABS)[number]['k'];
@@ -114,6 +115,8 @@
 		if (b.length) out.push({ tone: 'up', lead: 'Siapkan bahan:', text: names(b) + '.' });
 		const w = top(dims.warna);
 		if (w.length) out.push({ tone: 'up', lead: 'Warna paling dibutuhkan:', text: names(w) + '.' });
+		const sp = top(dims.supplier);
+		if (sp.length) out.push({ tone: 'up', lead: 'Hubungi supplier:', text: names(sp) + '.' });
 		const sz = [...dims.size].filter((x) => x.sold > 0).sort((a, c) => a.order - c.order);
 		if (sz.length > 1) out.push({ tone: 'info', lead: 'Rasio size untuk produksi:', text: sz.filter((x) => x.share >= 1).map((x) => `${x.name} ${pct(x.share)}`).join(' · ') + '.' });
 		const habis = dims.model.filter((x) => x.sold > 0 && x.stock <= 0);

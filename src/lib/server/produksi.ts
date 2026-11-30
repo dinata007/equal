@@ -1,6 +1,6 @@
 /**
  * Analisa persiapan produksi (Dashboard): penjualan periode & pembanding + stok toko akhir periode, dikelompokkan
- * per atribut produk (kategori, bahan, warna, size, jenis, aplikasi, gender, model). Hanya baca.
+ * per atribut produk (kategori, bahan, warna, size, jenis, aplikasi, gender, supplier, model). Hanya baca.
  * Aturan sama dengan Dashboard: toko EQUALTREV saja, brand produk dalam cakupan pengguna.
  * - penjualan: T_TOKO1/2 JUAL, JUAL OL, KIRIM MP (sama dengan /api/penjualan), qty per baris detail
  * - stok: saldo S_AWAL_TOKO awal bulan + mutasi TERIMA / RETUR / JUAL / RETUR JUAL s.d. akhir periode (sama dengan /api/stok)
@@ -10,8 +10,9 @@ import { AuthError } from './auth/users.ts';
 import { request, sql } from './db.ts';
 import { EQUAL_TOKO_IDS } from './equal.ts';
 import { brandScope, brandWhere } from './master/service.ts';
+import { senja } from './senja.ts';
 
-export const DIMENSIONS = ['kategori', 'bahan', 'warna', 'size', 'jenis', 'aplikasi', 'gender', 'model'] as const;
+export const DIMENSIONS = ['kategori', 'bahan', 'warna', 'size', 'jenis', 'aplikasi', 'gender', 'supplier', 'model'] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
 /** [kode, nama, terjual periode ini (pcs), terjual pembanding (pcs), nilai periode ini, stok akhir (pcs), urutan] */
@@ -85,6 +86,9 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		       RTRIM(p.jenis_id) jns, RTRIM(ISNULL(j.nama, '-')) jns_n,
 		       RTRIM(p.aps_id) aps, RTRIM(ISNULL(ap.nama, '-')) aps_n,
 		       RTRIM(p.gender_id) gnd, RTRIM(ISNULL(g.nama, '-')) gnd_n,
+		       -- supplier: kode di artikel (M_PRODUK, umumnya kosong) atau di model (M_PRODUK_MODEL)
+		       COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id), '') sup,
+		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(m.supp_id), ''), 'Tanpa supplier')) sup_n,
 		       RTRIM(p.model_id) mdl,
 		       RTRIM(COALESCE(NULLIF(RTRIM(m.model_id_lama), ''), NULLIF(RTRIM(m.model_produk), ''), m.nama, p.model_id)) mdl_n,
 		       SUM(ISNULL(s.qty_cur, 0)) qty_cur, SUM(ISNULL(s.qty_prev, 0)) qty_prev, SUM(ISNULL(s.amt_cur, 0)) amt_cur, SUM(ISNULL(k.qty, 0)) stock
@@ -99,8 +103,10 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		LEFT JOIN M_APLIKASI ap ON ap.aps_id = p.aps_id
 		LEFT JOIN M_PRODUK_GENDER g ON g.gender_id = p.gender_id
 		LEFT JOIN M_PRODUK_MODEL m ON m.model_id = p.model_id
+		-- master supplier dikelola di Senja (kode supplier unik per brand)
+		LEFT JOIN ${senja('M_SUPPLIER')} sp ON RTRIM(sp.supp_id) = COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id)) AND RTRIM(sp.brand_id) = RTRIM(p.brand_id)
 		WHERE ${brand} AND (s.produk_id IS NOT NULL OR ISNULL(k.qty, 0) <> 0)
-		GROUP BY p.grup_dept, d.nama, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama,
+		GROUP BY p.grup_dept, d.nama, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama, p.supp_id, m.supp_id, sp.nama,
 		         p.model_id, m.model_id_lama, m.model_produk, m.nama;`);
 	const [readyRows, rows] = r.recordsets as unknown as [{ ready: boolean }[], Record<string, any>[]];
 
@@ -112,6 +118,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		jenis: ['jns', 'jns_n'],
 		aplikasi: ['aps', 'aps_n'],
 		gender: ['gnd', 'gnd_n'],
+		supplier: ['sup', 'sup_n'],
 		model: ['mdl', 'mdl_n']
 	};
 	const dims = {} as Record<Dimension, DimRow[]>;
