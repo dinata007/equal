@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
+	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, Lightbulb, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
@@ -528,10 +528,20 @@
 
 		return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'high' ? -1 : 1)).slice(0, 6);
 	});
-	/** tab di popup Analisa Total Penjualan */
-	let salesTab = $state<'analisa' | 'masalah' | 'solusi'>('analisa');
+	/** bagian yang dibuka di popup (tombol Analisa / Permasalahan / Solusi di kartu Total Penjualan) */
+	type SalesTab = 'analisa' | 'masalah' | 'solusi';
+	const SALES_TABS: { k: SalesTab; l: string; title: string }[] = [
+		{ k: 'analisa', l: 'Analisa', title: 'Analisa Total Penjualan' },
+		{ k: 'masalah', l: 'Permasalahan', title: 'Permasalahan Penjualan' },
+		{ k: 'solusi', l: 'Solusi', title: 'Solusi Penjualan' }
+	];
+	let salesTab = $state<SalesTab>('analisa');
 	/** popup Analisa Total Penjualan (klik kartu Total Penjualan) */
 	let salesOpen = $state(false);
+	function openSales(k: SalesTab) {
+		salesTab = k;
+		salesOpen = true;
+	}
 
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
 	const filtered = $derived(!!channel || !!category || !!payment);
@@ -586,41 +596,28 @@
 	{/snippet}
 {/snippet}
 
-<!-- tombol popup Analisa di bawah kartu Total Penjualan (terpisah dari klik kartu = rincian kategori) -->
+<!-- tombol Analisa / Permasalahan / Solusi di bawah kartu Total Penjualan (terpisah dari klik kartu = rincian kategori) -->
 {#snippet salesAnalysisButton()}
-	<button
-		type="button"
-		onclick={() => (salesOpen = true)}
-		class="flex items-center gap-1.5 border-t border-stone-100 px-3.5 py-2 text-left text-xs font-medium text-stone-600 transition hover:bg-stone-50 hover:text-stone-900 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none sm:px-4 dark:border-stone-800 dark:text-stone-300 dark:hover:bg-stone-800/40 dark:hover:text-stone-100"
-	>
-		<Sparkles class="size-3.5 shrink-0 text-brand-500" />
-		<span class="truncate">Analisa penjualan</span>
-		{#if problems.length}<span class="shrink-0 rounded-full bg-rose-100 px-1.5 text-[10px] font-semibold text-rose-700 tabular-nums dark:bg-rose-500/15 dark:text-rose-400">{problems.length} masalah</span>{/if}
-		<ChevronRight class="ml-auto size-3.5 shrink-0 text-stone-400" />
-	</button>
+	<div class="grid grid-cols-3 divide-x divide-stone-100 border-t border-stone-100 dark:divide-stone-800 dark:border-stone-800">
+		{#each SALES_TABS as t (t.k)}
+			{@const n = t.k === 'analisa' ? 0 : problems.length}
+			<button
+				type="button"
+				onclick={() => openSales(t.k)}
+				class="flex min-w-0 items-center justify-center gap-1 px-1.5 py-2 text-[11px] font-medium text-stone-600 transition hover:bg-stone-50 hover:text-stone-900 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none focus-visible:ring-inset sm:text-xs dark:text-stone-300 dark:hover:bg-stone-800/40 dark:hover:text-stone-100"
+			>
+				{#if t.k === 'analisa'}<Sparkles class="size-3.5 shrink-0 text-brand-500" />{:else if t.k === 'masalah'}<TriangleAlert class="size-3.5 shrink-0 text-amber-500" />{:else}<Lightbulb class="size-3.5 shrink-0 text-emerald-500" />{/if}
+				<span class="truncate">{t.l}</span>
+				{#if n}<span class="shrink-0 rounded-full px-1 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'}">{n}</span>{/if}
+			</button>
+		{/each}
+	</div>
 {/snippet}
 
 <!-- isi popup Analisa Total Penjualan: tab Analisa / Permasalahan / Solusi -->
 {#snippet salesInsightsBody()}
 	<div class="flex min-w-0 flex-col">
-		<div class="sticky top-0 z-10 -mx-1 mb-3 bg-white px-1 pb-1 dark:bg-stone-900">
-		<div class="flex gap-1 rounded-xl bg-stone-100 p-1 dark:bg-stone-800/60" role="tablist" aria-label="Analisa total penjualan">
-			{#each [{ k: 'analisa', l: 'Analisa', n: 0 }, { k: 'masalah', l: 'Permasalahan', n: problems.length }, { k: 'solusi', l: 'Solusi', n: problems.length }] as t (t.k)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={salesTab === t.k}
-					class="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition {salesTab === t.k ? 'bg-white shadow-sm dark:bg-stone-700' : 'text-stone-500 hover:text-stone-700 dark:hover:text-stone-300'}"
-					onclick={() => (salesTab = t.k as typeof salesTab)}
-				>
-					{t.l}
-					{#if t.n}<span class="rounded-full px-1.5 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'}">{t.n}</span>{/if}
-				</button>
-			{/each}
-		</div>
-		</div>
-
-		<div role="tabpanel">
+		<div>
 			{#if salesTab === 'analisa'}
 				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
 					{#each analysis as a (a.lead)}
@@ -973,7 +970,7 @@
 </div>
 
 {#if data}
-	<Sheet bind:open={salesOpen} center size="lg" title="Analisa Total Penjualan" subtitle="{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}">
+	<Sheet bind:open={salesOpen} center size="lg" title={SALES_TABS.find((t) => t.k === salesTab)?.title ?? 'Analisa Total Penjualan'} subtitle="{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}">
 		{@render salesInsightsBody()}
 		{#snippet footer()}
 			<div class="flex-1"></div>
