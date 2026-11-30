@@ -600,7 +600,7 @@
 {#snippet salesAnalysisButton()}
 	<div class="grid grid-cols-3 divide-x divide-stone-100 border-t border-stone-100 dark:divide-stone-800 dark:border-stone-800">
 		{#each SALES_TABS as t (t.k)}
-			{@const n = t.k === 'analisa' ? 0 : problems.length}
+			{@const n = t.k === 'analisa' ? analysis.length : problems.length}
 			<button
 				type="button"
 				onclick={() => openSales(t.k)}
@@ -608,7 +608,7 @@
 			>
 				{#if t.k === 'analisa'}<Sparkles class="size-3.5 shrink-0 text-brand-500" />{:else if t.k === 'masalah'}<TriangleAlert class="size-3.5 shrink-0 text-amber-500" />{:else}<Lightbulb class="size-3.5 shrink-0 text-emerald-500" />{/if}
 				<span class="truncate">{t.l}</span>
-				{#if n}<span class="shrink-0 rounded-full px-1 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'}">{n}</span>{/if}
+				{#if n}<span class="shrink-0 rounded-full px-1 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : t.k === 'solusi' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-brand-100 text-brand-700 dark:bg-brand-500/15 dark:text-brand-300'}">{n}</span>{/if}
 			</button>
 		{/each}
 	</div>
