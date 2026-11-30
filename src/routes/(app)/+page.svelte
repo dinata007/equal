@@ -221,7 +221,8 @@
 
 	/* ---------------- produk terlaris ---------------- */
 	let prodSort = $state<'amount' | 'qty'>('amount');
-	const topProducts = $derived.by(() => {
+	/** produk yang terjual pada periode & filter ini, urut terbesar */
+	const soldProducts = $derived.by(() => {
 		const m = new Map<string, { cat: string; qty: number; amount: number }>();
 		for (const l of cur.rows) {
 			const r = m.get(l.item) ?? { cat: l.cat, qty: 0, amount: 0 };
@@ -229,10 +230,21 @@
 			r.amount += l.amount;
 			m.set(l.item, r);
 		}
-		const rows = [...m.entries()].map(([name, r]) => ({ name, ...r })).sort((a, b) => b[prodSort] - a[prodSort]);
-		const max = rows[0]?.[prodSort] ?? 1;
-		return rows.slice(0, 10).map((r) => ({ ...r, bar: (r[prodSort] / max) * 100, model: data?.models[r.name] ?? '' }));
+		return [...m.entries()].map(([name, r]) => ({ name, ...r, model: data?.models[name] ?? '' })).filter((r) => r[prodSort] > 0).sort((a, b) => b[prodSort] - a[prodSort]);
 	});
+	type ProdRow = (typeof soldProducts)[number] & { bar: number };
+	const withBar = (rows: (typeof soldProducts)[number][]): ProdRow[] => {
+		const max = Math.max(1, ...rows.map((r) => r[prodSort]));
+		return rows.map((r) => ({ ...r, bar: (r[prodSort] / max) * 100 }));
+	};
+	const PROD_LIMIT = 50;
+	/** 50 terlaris */
+	const topProducts = $derived(withBar(soldProducts.slice(0, PROD_LIMIT)));
+	/** 50 tidak terlaris: terjual paling sedikit dulu (produk tanpa penjualan tidak ada di data penjualan) */
+	const bottomProducts = $derived(withBar(soldProducts.slice(-PROD_LIMIT).reverse()));
+	let prodTab = $state<'top' | 'bottom'>('top');
+	const prodList = $derived(prodTab === 'top' ? topProducts : bottomProducts);
+	let prodOpen = $state(false);
 
 	/* foto produk (folder PRODUK_FOTO_DIR): hanya untuk pengguna dengan akses menu Produk */
 	const canFoto = $derived(auth.can('/inventory/master/produk'));
@@ -809,6 +821,33 @@
 	</div>
 {/snippet}
 
+<!-- satu baris daftar produk terlaris / tidak terlaris -->
+{#snippet prodRow(r: ProdRow, i: number)}
+	<li class="flex items-center gap-3 rounded-xl px-1 py-1.5">
+		<span class="grid size-7 shrink-0 place-items-center rounded-lg text-xs font-semibold tabular-nums {i === 0 ? (prodTab === 'top' ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-rose-600 text-white dark:bg-rose-500') : 'bg-stone-100 text-stone-500 dark:bg-stone-800'}">{i + 1}</span>
+		{#if canFoto}
+			{#if hasFoto(r.model)}
+				<button type="button" class="size-11 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100 transition hover:ring-2 hover:ring-brand-400 dark:border-stone-700 dark:bg-stone-800" onclick={() => openFoto(r.name, r.model)} aria-label="Lihat foto {r.name}">
+					<img src="/api/produk-foto/{encodeURIComponent(r.model)}/utama" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
+				</button>
+			{:else}
+				<span class="grid size-11 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-300 dark:bg-stone-800 dark:text-stone-600" aria-hidden="true"><ImageOff class="size-4" /></span>
+			{/if}
+		{/if}
+		<div class="min-w-0 flex-1">
+			<div class="flex items-baseline justify-between gap-3">
+				<span class="truncate text-sm font-medium">{r.name}</span>
+				<span class="shrink-0 text-sm font-medium tabular-nums">{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}</span>
+			</div>
+			<div class="mt-1 flex items-center gap-2">
+				<span class="inline-flex w-24 shrink-0 items-center gap-1.5 truncate text-[11px] text-stone-400"><span class="size-2 rounded-[2px]" style="background:{catColor(r.cat)}"></span>{r.cat}</span>
+				<div class="h-1.5 flex-1 rounded-full" style="background:var(--viz-grid)"><div class="h-1.5 rounded-full" style="width:{r.bar}%;background:{prodTab === 'top' ? 'var(--viz-1)' : 'var(--viz-muted)'}"></div></div>
+				<span class="w-24 shrink-0 text-right text-[11px] text-stone-400 tabular-nums">{prodSort === 'qty' ? short(r.amount) : num(r.qty) + ' pcs'}</span>
+			</div>
+		</div>
+	</li>
+{/snippet}
+
 <!-- kepala -->
 <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
 	<div>
@@ -1064,41 +1103,28 @@
 	</div>
 
 	<div class="mb-4 grid gap-4 xl:grid-cols-12">
-		<!-- produk terlaris -->
+		<!-- produk terlaris / tidak terlaris: 10 di kartu, 50 di popup Detail -->
 		<section class="card min-w-0 p-4 sm:p-5 xl:col-span-12">
-			<div class="mb-3 flex items-start justify-between gap-3">
-				<h2 class="font-medium">Produk Terlaris</h2>
-				{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+			<div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+				<h2 class="font-medium">{prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}</h2>
+				<div class="flex flex-wrap items-center gap-2">
+					{@render seg([{ key: 'top', label: 'Terlaris' }, { key: 'bottom', label: 'Tidak Terlaris' }], prodTab, (k) => (prodTab = k), 'Jenis daftar produk')}
+					{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+				</div>
 			</div>
 			<ol class="grid gap-x-10 gap-y-1 xl:grid-cols-2">
-				{#each topProducts as r, i (r.name)}
-					<li class="flex items-center gap-3 rounded-xl px-1 py-1.5">
-						<span class="grid size-7 shrink-0 place-items-center rounded-lg text-xs font-semibold {i === 0 ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-500 dark:bg-stone-800'}">{i + 1}</span>
-						{#if canFoto}
-							{#if hasFoto(r.model)}
-								<button type="button" class="size-11 shrink-0 overflow-hidden rounded-lg border border-stone-200 bg-stone-100 transition hover:ring-2 hover:ring-brand-400 dark:border-stone-700 dark:bg-stone-800" onclick={() => openFoto(r.name, r.model)} aria-label="Lihat foto {r.name}">
-									<img src="/api/produk-foto/{encodeURIComponent(r.model)}/utama" alt="" loading="lazy" decoding="async" class="size-full object-cover" />
-								</button>
-							{:else}
-								<span class="grid size-11 shrink-0 place-items-center rounded-lg bg-stone-100 text-stone-300 dark:bg-stone-800 dark:text-stone-600" aria-hidden="true"><ImageOff class="size-4" /></span>
-							{/if}
-						{/if}
-						<div class="min-w-0 flex-1">
-							<div class="flex items-baseline justify-between gap-3">
-								<span class="truncate text-sm font-medium">{r.name}</span>
-								<span class="shrink-0 text-sm font-medium tabular-nums">{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}</span>
-							</div>
-							<div class="mt-1 flex items-center gap-2">
-								<span class="inline-flex w-24 shrink-0 items-center gap-1.5 truncate text-[11px] text-stone-400"><span class="size-2 rounded-[2px]" style="background:{catColor(r.cat)}"></span>{r.cat}</span>
-								<div class="h-1.5 flex-1 rounded-full" style="background:var(--viz-grid)"><div class="h-1.5 rounded-full" style="width:{r.bar}%;background:var(--viz-1)"></div></div>
-								<span class="w-24 shrink-0 text-right text-[11px] text-stone-400 tabular-nums">{prodSort === 'qty' ? short(r.amount) : num(r.qty) + ' pcs'}</span>
-							</div>
-						</div>
-					</li>
+				{#each prodList.slice(0, 10) as r, i (r.name)}
+					{@render prodRow(r, i)}
 				{:else}
 					<li class="py-10 text-center text-sm text-stone-400">Belum ada penjualan pada filter ini</li>
 				{/each}
 			</ol>
+			{#if prodList.length > 10}
+				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
+					<p class="text-[11px] text-stone-400">{prodTab === 'top' ? 'Urut penjualan terbesar' : 'Urut penjualan terkecil · produk tanpa penjualan tidak termasuk'} · {num(soldProducts.length)} produk terjual</p>
+					<button type="button" class="btn btn-secondary btn-sm" onclick={() => (prodOpen = true)}>Detail · {num(prodList.length)} produk <ChevronRight class="size-3.5" /></button>
+				</div>
+			{/if}
 		</section>
 
 		<!-- persiapan produksi (di bawah produk terlaris) -->
@@ -1121,6 +1147,22 @@
 </div>
 
 {#if data}
+	<Sheet bind:open={prodOpen} center size="lg" title="{num(prodList.length)} {prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}" subtitle="{periodText} · urut {prodSort === 'qty' ? 'qty' : 'nilai'}{filtered ? ' · mengikuti filter' : ''}">
+		<div class="sticky top-0 z-10 -mx-1 mb-2 flex flex-wrap gap-2 bg-white px-1 pb-2 dark:bg-stone-900">
+			{@render seg([{ key: 'top', label: 'Terlaris' }, { key: 'bottom', label: 'Tidak Terlaris' }], prodTab, (k) => (prodTab = k), 'Jenis daftar produk')}
+			{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
+		</div>
+		<ol class="space-y-0.5">
+			{#each prodList as r, i (r.name)}
+				{@render prodRow(r, i)}
+			{/each}
+		</ol>
+		{#snippet footer()}
+			<p class="text-[11px] text-stone-400">{prodTab === 'bottom' ? 'Produk tanpa penjualan tidak termasuk.' : ''}</p>
+			<div class="flex-1"></div>
+			<button type="button" class="btn btn-secondary" onclick={() => (prodOpen = false)}>Tutup</button>
+		{/snippet}
+	</Sheet>
 	<Sheet bind:open={salesOpen} center size="lg" title={INSIGHT_TITLES[insightKind][salesTab]} subtitle={insightKind === 'sales' ? `${periodText} · vs ${per.prevLabel.toLowerCase()}${filtered ? ' · mengikuti filter' : ''}` : `Posisi ${fdate(per.to)} · penjualan ${periodText} · semua toko EQUALTREV`}>
 		{@render salesInsightsBody()}
 		{#snippet footer()}
