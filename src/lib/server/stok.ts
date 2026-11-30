@@ -7,6 +7,7 @@ import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request } from './db.ts';
 import { brandScope, brandWhere } from './master/service.ts';
+import { EQUAL_TOKO_IDS } from './equal.ts';
 
 export interface StokData {
 	at: string;
@@ -38,6 +39,7 @@ async function run(to: string, scope: string[] | null): Promise<StokData> {
 			SELECT a.toko_id, a.produk_id, SUM(a.qty) qty
 			FROM S_AWAL_TOKO a
 			WHERE CAST(a.periode AS date) = @anchor
+			  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 			GROUP BY a.toko_id, a.produk_id
 		),
 		StoreIds AS (
