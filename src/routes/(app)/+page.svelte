@@ -261,7 +261,7 @@
 		return out.slice(0, 4);
 	});
 
-	/* ---------------- analisa total penjualan (kartu Analisa Total Penjualan, tab Analisa; ikut filter) ---------------- */
+	/* ---------------- analisa total penjualan (popup Analisa Total Penjualan, tab Analisa; ikut filter) ---------------- */
 	type Note = { tone: 'up' | 'down' | 'info'; lead: string; text: string };
 	const pctText = (v: number) => `${num(Math.round(Math.abs(v) * 10) / 10)}%`;
 	const signed = (v: number | null) => (v == null ? '' : `${v >= 0 ? '+' : '−'}${pctText(v)}`);
@@ -346,7 +346,7 @@
 		return out;
 	});
 
-	/* ---------------- permasalahan & solusi total penjualan (tab di kartu Analisa Total Penjualan; ikut filter) ---------------- */
+	/* ---------------- permasalahan & solusi total penjualan (tab di popup Analisa Total Penjualan; ikut filter) ---------------- */
 	type Issue = { level: 'high' | 'medium'; lead: string; text: string; fix: string[] };
 	const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 	const problems = $derived.by<Issue[]>(() => {
@@ -527,8 +527,10 @@
 
 		return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'high' ? -1 : 1)).slice(0, 6);
 	});
-	/** tab di kartu Analisa Total Penjualan */
+	/** tab di popup Analisa Total Penjualan */
 	let salesTab = $state<'analisa' | 'masalah' | 'solusi'>('analisa');
+	/** popup Analisa Total Penjualan (klik kartu Total Penjualan) */
+	let salesOpen = $state(false);
 
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
 	const filtered = $derived(!!channel || !!category || !!payment);
@@ -554,7 +556,7 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string)}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail')}
 	{@const Icon = icon}
 	<!-- svelte-ignore a11y_no_static_element_interactions (menjadi <button> bila onclick ada) -->
 	<svelte:element
@@ -576,18 +578,15 @@
 			<span class="truncate text-stone-400">{foot ?? 'vs ' + per.prevLabel.toLowerCase()}</span>
 		</div>
 		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} /></div>
-		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">Detail <ChevronRight class="size-3" /></span>{/if}
+		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">{action} <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
 {/snippet}
 
-<!-- analisa total penjualan: tab Analisa / Permasalahan / Solusi (di samping kartu KPI) -->
-{#snippet salesInsights()}
-	<section class="card flex min-w-0 flex-col p-3.5 sm:p-4 lg:col-span-7">
-		<div class="mb-3">
-			<h2 class="flex items-center gap-1.5 font-medium"><Sparkles class="size-4 text-brand-500" /> Analisa Total Penjualan</h2>
-			<p class="mt-0.5 truncate text-xs text-stone-500">{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}</p>
-		</div>
-		<div class="mb-3 flex gap-1 rounded-xl bg-stone-100 p-1 dark:bg-stone-800/60" role="tablist" aria-label="Analisa total penjualan">
+<!-- isi popup Analisa Total Penjualan: tab Analisa / Permasalahan / Solusi -->
+{#snippet salesInsightsBody()}
+	<div class="flex min-w-0 flex-col">
+		<div class="sticky top-0 z-10 -mx-1 mb-3 bg-white px-1 pb-1 dark:bg-stone-900">
+		<div class="flex gap-1 rounded-xl bg-stone-100 p-1 dark:bg-stone-800/60" role="tablist" aria-label="Analisa total penjualan">
 			{#each [{ k: 'analisa', l: 'Analisa', n: 0 }, { k: 'masalah', l: 'Permasalahan', n: problems.length }, { k: 'solusi', l: 'Solusi', n: problems.length }] as t (t.k)}
 				<button
 					type="button"
@@ -601,8 +600,9 @@
 				</button>
 			{/each}
 		</div>
+		</div>
 
-		<div role="tabpanel" class="min-h-0 flex-1">
+		<div role="tabpanel">
 			{#if salesTab === 'analisa'}
 				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
 					{#each analysis as a (a.lead)}
@@ -645,7 +645,7 @@
 				</ol>
 			{/if}
 		</div>
-	</section>
+	</div>
 {/snippet}
 
 <!-- kepala -->
@@ -691,10 +691,9 @@
 		<span class="ml-auto hidden text-xs text-stone-400 lg:inline">{periodText}</span>
 	</div>
 
-	<!-- KPI (kiri, 2×2) + analisa total penjualan (kanan) -->
-	<div class="mb-4 grid gap-3 lg:grid-cols-12">
-	<div class="grid auto-rows-fr grid-cols-2 gap-3 [&>*:last-child:nth-child(odd)]:col-span-2 {analysis.length ? 'lg:col-span-5' : 'lg:col-span-12 lg:grid-cols-4'}">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`)}
+	<!-- KPI -->
+	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (analysis.length ? (salesOpen = true) : (catOpen = true)), `${num(s.qty)} pcs`, analysis.length ? (problems.length ? `Analisa · ${problems.length} masalah` : 'Analisa') : 'Detail')}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
@@ -748,8 +747,6 @@
 				</div>
 			</div>
 		{/if}
-	</div>
-	{#if analysis.length}{@render salesInsights()}{/if}
 	</div>
 
 	<!-- insight otomatis -->
@@ -958,6 +955,14 @@
 </div>
 
 {#if data}
+	<Sheet bind:open={salesOpen} center size="lg" title="Analisa Total Penjualan" subtitle="{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}">
+		{@render salesInsightsBody()}
+		{#snippet footer()}
+			<button type="button" class="btn btn-ghost" onclick={() => ((salesOpen = false), (catOpen = true))}>Rincian per kategori <ChevronRight class="size-4" /></button>
+			<div class="flex-1"></div>
+			<button type="button" class="btn btn-secondary" onclick={() => (salesOpen = false)}>Tutup</button>
+		{/snippet}
+	</Sheet>
 	<KategoriSheet bind:open={catOpen} {data} {per} {channel} {payment} channelName={channels.find((c) => c.id === channel)?.name ?? ''} {category} color={catColor} />
 	{#if stock}<StokKategoriSheet bind:open={stockCatOpen} {stock} date={per.to} />{/if}
 {/if}
