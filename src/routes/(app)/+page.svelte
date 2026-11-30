@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, Lightbulb, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
+	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
@@ -261,7 +261,7 @@
 		return out.slice(0, 4);
 	});
 
-	/* ---------------- analisa total penjualan (tab Analisa di kartu Total Penjualan; ikut filter) ---------------- */
+	/* ---------------- analisa total penjualan (kartu Analisa Total Penjualan, tab Analisa; ikut filter) ---------------- */
 	type Note = { tone: 'up' | 'down' | 'info'; lead: string; text: string };
 	const pctText = (v: number) => `${num(Math.round(Math.abs(v) * 10) / 10)}%`;
 	const signed = (v: number | null) => (v == null ? '' : `${v >= 0 ? '+' : '−'}${pctText(v)}`);
@@ -346,7 +346,7 @@
 		return out;
 	});
 
-	/* ---------------- permasalahan & solusi total penjualan (tab di kartu Total Penjualan; ikut filter) ---------------- */
+	/* ---------------- permasalahan & solusi total penjualan (tab di kartu Analisa Total Penjualan; ikut filter) ---------------- */
 	type Issue = { level: 'high' | 'medium'; lead: string; text: string; fix: string[] };
 	const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 	const problems = $derived.by<Issue[]>(() => {
@@ -527,7 +527,7 @@
 
 		return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'high' ? -1 : 1)).slice(0, 6);
 	});
-	/** tab di kartu Total Penjualan */
+	/** tab di kartu Analisa Total Penjualan */
 	let salesTab = $state<'analisa' | 'masalah' | 'solusi'>('analisa');
 
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
@@ -580,91 +580,72 @@
 	</svelte:element>
 {/snippet}
 
-<!-- kartu Total Penjualan: ringkasan (klik = rincian kategori) + tab Analisa / Permasalahan / Solusi -->
-{#snippet salesCard()}
-	<div class="card col-span-2 flex min-w-0 flex-col overflow-hidden lg:col-span-3 2xl:col-span-5">
-		<button type="button" onclick={() => (catOpen = true)} class="relative block w-full p-3.5 text-left transition hover:bg-stone-50/70 focus-visible:ring-2 focus-visible:ring-brand-400 focus-visible:outline-none sm:p-4 dark:hover:bg-stone-800/30">
-			<span class="flex items-start gap-3">
-				<span class="hidden size-10 shrink-0 place-items-center rounded-xl sm:grid" style="background:color-mix(in oklab, var(--viz-1) 13%, transparent);color:var(--viz-1)"><BadgeDollarSign class="size-5" /></span>
-				<span class="block min-w-0 flex-1">
-					<span class="block truncate text-xs text-stone-500">Total Penjualan</span>
-					<span class="block truncate text-xl font-semibold tracking-tight sm:text-2xl" title={money(s.sales)}>{short(s.sales)}</span>
-					<span class="block truncate text-xs text-stone-500">{num(s.qty)} pcs</span>
-				</span>
-			</span>
-			<span class="mt-1.5 flex items-center gap-1.5 text-xs sm:mt-2">
-				<Delta value={pctChange(s.sales, p.sales)} upGood={true} />
-				<span class="truncate text-stone-400">vs {per.prevLabel.toLowerCase()}</span>
-			</span>
-			<span class="-mx-1 block pt-2"><Sparkline values={series.map((x) => x.sales)} height={56} color="var(--viz-1)" /></span>
-			<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">Detail <ChevronRight class="size-3" /></span>
-		</button>
+<!-- analisa total penjualan: tab Analisa / Permasalahan / Solusi (di samping kartu KPI) -->
+{#snippet salesInsights()}
+	<section class="card flex min-w-0 flex-col p-3.5 sm:p-4 lg:col-span-7">
+		<div class="mb-3">
+			<h2 class="flex items-center gap-1.5 font-medium"><Sparkles class="size-4 text-brand-500" /> Analisa Total Penjualan</h2>
+			<p class="mt-0.5 truncate text-xs text-stone-500">{periodText} · vs {per.prevLabel.toLowerCase()}{filtered ? ' · mengikuti filter' : ''}</p>
+		</div>
+		<div class="mb-3 flex gap-1 rounded-xl bg-stone-100 p-1 dark:bg-stone-800/60" role="tablist" aria-label="Analisa total penjualan">
+			{#each [{ k: 'analisa', l: 'Analisa', n: 0 }, { k: 'masalah', l: 'Permasalahan', n: problems.length }, { k: 'solusi', l: 'Solusi', n: problems.length }] as t (t.k)}
+				<button
+					type="button"
+					role="tab"
+					aria-selected={salesTab === t.k}
+					class="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition {salesTab === t.k ? 'bg-white shadow-sm dark:bg-stone-700' : 'text-stone-500 hover:text-stone-700 dark:hover:text-stone-300'}"
+					onclick={() => (salesTab = t.k as typeof salesTab)}
+				>
+					{t.l}
+					{#if t.n}<span class="rounded-full px-1.5 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'}">{t.n}</span>{/if}
+				</button>
+			{/each}
+		</div>
 
-		{#if analysis.length}
-			<div class="border-t border-stone-100 px-3.5 pt-3 pb-3.5 sm:px-4 sm:pb-4 dark:border-stone-800">
-				<div class="mb-3 flex gap-1 rounded-xl bg-stone-100 p-1 dark:bg-stone-800/60" role="tablist" aria-label="Analisa total penjualan">
-					{#each [{ k: 'analisa', l: 'Analisa', n: 0 }, { k: 'masalah', l: 'Permasalahan', n: problems.length }, { k: 'solusi', l: 'Solusi', n: problems.length }] as t (t.k)}
-						<button
-							type="button"
-							role="tab"
-							aria-selected={salesTab === t.k}
-							class="flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium whitespace-nowrap transition {salesTab === t.k ? 'bg-white shadow-sm dark:bg-stone-700' : 'text-stone-500 hover:text-stone-700 dark:hover:text-stone-300'}"
-							onclick={() => (salesTab = t.k as typeof salesTab)}
-						>
-							{#if t.k === 'analisa'}<Sparkles class="size-3.5 text-brand-500" />{:else if t.k === 'masalah'}<TriangleAlert class="size-3.5 text-amber-500" />{:else}<Lightbulb class="size-3.5 text-emerald-500" />{/if}
-							{t.l}
-							{#if t.n}<span class="rounded-full px-1.5 text-[10px] font-semibold tabular-nums {t.k === 'masalah' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'}">{t.n}</span>{/if}
-						</button>
+		<div role="tabpanel" class="min-h-0 flex-1">
+			{#if salesTab === 'analisa'}
+				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each analysis as a (a.lead)}
+						<li class="flex gap-2.5 py-2 first:pt-0 last:pb-0">
+							<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
+							<p class="text-stone-600 dark:text-stone-300">
+								<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
+								{a.text}
+							</p>
+						</li>
 					{/each}
-				</div>
-
-				<div role="tabpanel">
-					{#if salesTab === 'analisa'}
-						<ul class="grid gap-x-6 gap-y-1.5 text-sm leading-snug sm:grid-cols-2">
-							{#each analysis as a (a.lead)}
-								<li class="flex gap-2.5">
-									<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
-									<p class="text-stone-600 dark:text-stone-300">
-										<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
-										{a.text}
-									</p>
-								</li>
-							{/each}
-						</ul>
-					{:else if !problems.length}
-						<p class="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-400">
-							<CircleCheck class="size-4" />
-							{salesTab === 'masalah' ? 'Tidak ditemukan masalah berarti pada periode ini.' : 'Tidak ada yang perlu diperbaiki. Pertahankan kinerja penjualan saat ini.'}
-						</p>
-					{:else if salesTab === 'masalah'}
-						<ul class="grid gap-x-6 gap-y-1.5 text-sm leading-snug sm:grid-cols-2">
-							{#each problems as m (m.lead)}
-								<li class="flex gap-2.5">
-									<span class="mt-0.5 shrink-0 rounded px-1 text-[10px] leading-4 font-semibold uppercase {m.level === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'}">{m.level === 'high' ? 'Tinggi' : 'Sedang'}</span>
-									<p class="text-stone-600 dark:text-stone-300"><b class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</b> {m.text}</p>
-								</li>
-							{/each}
-						</ul>
-					{:else}
-						<ol class="grid gap-x-6 gap-y-3 text-sm leading-snug sm:grid-cols-2">
-							{#each problems as m, i (m.lead)}
-								<li class="flex gap-2.5">
-									<span class="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-100 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">{i + 1}</span>
-									<div class="min-w-0">
-										<p class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</p>
-										<ul class="mt-1 list-disc space-y-0.5 pl-4 text-stone-600 marker:text-stone-300 dark:text-stone-300 dark:marker:text-stone-600">
-											{#each m.fix as f (f)}<li>{f}</li>{/each}
-										</ul>
-									</div>
-								</li>
-							{/each}
-						</ol>
-					{/if}
-				</div>
-				{#if filtered}<p class="mt-2.5 text-[11px] text-stone-400">Mengikuti filter yang aktif.</p>{/if}
-			</div>
-		{/if}
-	</div>
+				</ul>
+			{:else if !problems.length}
+				<p class="flex items-center gap-2 py-2 text-sm text-emerald-700 dark:text-emerald-400">
+					<CircleCheck class="size-4 shrink-0" />
+					{salesTab === 'masalah' ? 'Tidak ditemukan masalah berarti pada periode ini.' : 'Tidak ada yang perlu diperbaiki. Pertahankan kinerja penjualan saat ini.'}
+				</p>
+			{:else if salesTab === 'masalah'}
+				<ul class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each problems as m (m.lead)}
+						<li class="flex gap-2.5 py-2 first:pt-0 last:pb-0">
+							<span class="mt-0.5 w-12 shrink-0 rounded px-1 text-center text-[10px] leading-4 font-semibold uppercase {m.level === 'high' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'}">{m.level === 'high' ? 'Tinggi' : 'Sedang'}</span>
+							<p class="text-stone-600 dark:text-stone-300"><b class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</b> {m.text}</p>
+						</li>
+					{/each}
+				</ul>
+			{:else}
+				<ol class="divide-y divide-stone-100 text-sm leading-snug dark:divide-stone-800">
+					{#each problems as m, i (m.lead)}
+						<li class="flex gap-2.5 py-2.5 first:pt-0 last:pb-0">
+							<span class="grid size-5 shrink-0 place-items-center rounded-full bg-emerald-100 text-[11px] font-semibold text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400">{i + 1}</span>
+							<div class="min-w-0">
+								<p class="font-medium text-stone-900 dark:text-stone-100">{m.lead}</p>
+								<ul class="mt-1 list-disc space-y-0.5 pl-4 text-stone-600 marker:text-stone-300 dark:text-stone-300 dark:marker:text-stone-600">
+									{#each m.fix as f (f)}<li>{f}</li>{/each}
+								</ul>
+							</div>
+						</li>
+					{/each}
+				</ol>
+			{/if}
+		</div>
+	</section>
 {/snippet}
 
 <!-- kepala -->
@@ -710,9 +691,10 @@
 		<span class="ml-auto hidden text-xs text-stone-400 lg:inline">{periodText}</span>
 	</div>
 
-	<!-- KPI -->
-	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render salesCard()}
+	<!-- KPI (kiri, 2×2) + analisa total penjualan (kanan) -->
+	<div class="mb-4 grid gap-3 lg:grid-cols-12">
+	<div class="grid auto-rows-fr grid-cols-2 gap-3 [&>*:last-child:nth-child(odd)]:col-span-2 {analysis.length ? 'lg:col-span-5' : 'lg:col-span-12 lg:grid-cols-4'}">
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`)}
 		{#if showStock}
 			<div class="card min-w-0 p-3.5 sm:p-4">
 				<div class="flex items-center justify-between gap-2">
@@ -766,6 +748,8 @@
 				</div>
 			</div>
 		{/if}
+	</div>
+	{#if analysis.length}{@render salesInsights()}{/if}
 	</div>
 
 	<!-- insight otomatis -->
