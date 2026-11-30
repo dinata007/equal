@@ -37,7 +37,7 @@ export const store: MasterDef = {
 	codeField: 'toko_id',
 	nameField: 'nama',
 	activeField: 'flag_aktif',
-	columns: ['toko_id', 'nama', 'alamat', 'kota', 'telp', 'site_id', 'acc_ar', 'acc_disc', 'acc_jual', 'coa_hutang', 'coa_biaya', 'promo', 'flag_aktif'],
+	columns: ['toko_id', 'nama', 'alamat', 'kota', 'telp', 'site_id', 'acc_ar', 'flag_aktif'],
 	fields: [
 		{ key: 'toko_id', label: 'Kode', auto: true, lockOnEdit: true, list: true, mobile: 'meta' },
 		{ key: 'nama', label: 'Nama Toko', required: true, maxLength: 50, list: true, mobile: 'title' },
@@ -46,12 +46,7 @@ export const store: MasterDef = {
 		{ key: 'telp', label: 'Telepon', type: 'tel', maxLength: 25, list: true },
 		akun('acc_ar', 'Akun Piutang'),
 		aktif,
-		akun('acc_disc', 'Akun Diskon'),
-		akun('acc_jual', 'Akun Penjualan'),
-		{ key: 'site_id', label: 'Site', type: 'lookup', source: 'site', list: true },
-		akun('coa_hutang', 'Akun Hutang Promo'),
-		akun('coa_biaya', 'Akun Biaya'),
-		{ key: 'promo', label: 'Promo (%)', type: 'number' }
+		{ key: 'site_id', label: 'Site', type: 'lookup', source: 'site', list: true }
 	]
 };
 

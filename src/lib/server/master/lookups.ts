@@ -6,6 +6,7 @@
  * Setiap SQL mengembalikan kolom: id, code, name, hint, active (+ atribut tambahan, mis. site / brand).
  */
 import { senja } from '../senja.ts';
+import { equalToko } from '../equal.ts';
 
 export interface LookupDef {
 	sql: string;
@@ -30,13 +31,13 @@ export const LOOKUPS: Record<string, LookupDef> = {
 		sql: `SELECT id, code, name, hint, active, brand FROM (
 				SELECT RTRIM(site_id) AS id, RTRIM(toko_id) AS code, nama AS name, kota AS hint, ${bit('flag_aktif')} AS active, RTRIM(brand_id) AS brand,
 					ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY toko_id) AS rn
-				FROM dbo.M_TOKO WHERE NULLIF(RTRIM(site_id), '') IS NOT NULL) t
+				FROM dbo.M_TOKO WHERE NULLIF(RTRIM(site_id), '') IS NOT NULL AND ${equalToko()}) t
 			WHERE rn = 1`,
 		brand: { column: 'brand', open: true }
 	},
 	toko: {
 		sql: `SELECT RTRIM(toko_id) AS id, RTRIM(toko_id) AS code, nama AS name, kota AS hint, ${bit('flag_aktif')} AS active, RTRIM(brand_id) AS brand, RTRIM(site_id) AS site
-			FROM dbo.M_TOKO`,
+			FROM dbo.M_TOKO WHERE ${equalToko()}`,
 		brand: { column: 'brand', open: true }
 	},
 	// akun COA unik lintas site/brand (kolom acc_*/coa_* di master lain hanya menyimpan kode akun)
@@ -68,7 +69,7 @@ export const LOOKUPS: Record<string, LookupDef> = {
 		sql: `SELECT MIN(RTRIM(supp_id)) AS id, MIN(RTRIM(supp_id)) AS code, nama AS name, 'Supplier' AS hint, CAST(MAX(CAST(ISNULL(flag_aktif, 0) AS int)) AS bit) AS active
 				FROM ${senja('M_SUPPLIER')} GROUP BY nama
 			UNION ALL
-			SELECT RTRIM(toko_id), RTRIM(toko_id), nama, 'Toko', ${bit('flag_aktif')} FROM dbo.M_TOKO`
+			SELECT RTRIM(toko_id), RTRIM(toko_id), nama, 'Toko', ${bit('flag_aktif')} FROM dbo.M_TOKO WHERE ${equalToko()}`
 	},
 	supplier: {
 		sql: `SELECT RTRIM(supp_id) AS id, RTRIM(supp_id) AS code, nama AS name, kota AS hint, ${bit('flag_aktif')} AS active, RTRIM(brand_id) AS brand

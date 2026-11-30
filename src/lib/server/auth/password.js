@@ -47,15 +47,13 @@ export async function verifyDummy(/** @type {string} */ password) {
 	return false;
 }
 
-const COMMON = new Set(['password', 'password1', '12345678', '123456789', '1234567890', 'qwerty123', 'qwertyuiop', 'admin123', 'senja123', 'equal123', 'iloveyou', '11111111', '00000000', 'abc12345', 'p@ssw0rd', 'passw0rd', 'bismillah']);
+/** panjang minimal password; isinya bebas (huruf, angka, simbol apa saja) */
+export const PASSWORD_MIN = 3;
 
-/** Pesan bila password tidak memenuhi syarat, atau null bila boleh dipakai */
-export function passwordProblem(/** @type {string} */ password, /** @type {string} */ username = '') {
-	if (typeof password !== 'string' || password.length < 8) return 'Password minimal 8 karakter';
+/** Pesan bila password tidak memenuhi syarat, atau null bila boleh dipakai. `_username` tidak lagi diperiksa (isi password bebas). */
+export function passwordProblem(/** @type {string} */ password, /** @type {string} */ _username = '') {
+	if (typeof password !== 'string' || password.length < PASSWORD_MIN) return `Password minimal ${PASSWORD_MIN} karakter`;
 	if (password.length > 128) return 'Password maksimal 128 karakter';
-	const lower = password.toLowerCase();
-	if (username && lower.includes(username.toLowerCase())) return 'Password tidak boleh memuat username';
-	if (COMMON.has(lower) || /^(.)\1+$/.test(password)) return 'Password terlalu mudah ditebak';
 	return null;
 }
 

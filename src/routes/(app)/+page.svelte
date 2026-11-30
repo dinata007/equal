@@ -261,6 +261,91 @@
 		return out.slice(0, 4);
 	});
 
+	/* ---------------- analisa total penjualan (di bawah grafik tren; ikut filter) ---------------- */
+	type Note = { tone: 'up' | 'down' | 'info'; lead: string; text: string };
+	const pctText = (v: number) => `${num(Math.round(Math.abs(v) * 10) / 10)}%`;
+	const signed = (v: number | null) => (v == null ? '' : `${v >= 0 ? '+' : '−'}${pctText(v)}`);
+	const bucketText = (i: number) => (per.size === 1 ? dLong.format(dt(bs[i].from)) : `${dShort.format(dt(bs[i].from))} – ${dShort.format(dt(bs[i].to))}`);
+	const analysis = $derived.by<Note[]>(() => {
+		const out: Note[] = [];
+		if (!s.sales && !p.sales) return out;
+		const prevName = per.prevLabel.toLowerCase();
+
+		// 1. total vs pembanding
+		const change = pctChange(s.sales, p.sales);
+		const diff = s.sales - p.sales;
+		if (change == null) out.push({ tone: 'info', lead: `Total ${short(s.sales)}`, text: `— belum ada penjualan pada ${prevName} untuk dibandingkan.` });
+		else if (Math.abs(change) < 1) out.push({ tone: 'info', lead: `Stabil di ${short(s.sales)}`, text: `— hampir sama dengan ${prevName} (${short(p.sales)}).` });
+		else
+			out.push({
+				tone: diff >= 0 ? 'up' : 'down',
+				lead: `${diff >= 0 ? 'Naik' : 'Turun'} ${pctText(change)} (${diff >= 0 ? '+' : '−'}${short(Math.abs(diff))})`,
+				text: `dari ${short(p.sales)} pada ${prevName} menjadi ${short(s.sales)}.`
+			});
+
+		// 2. penyebab: jumlah transaksi vs nilai per transaksi
+		if (s.trx) {
+			const avg = s.sales / s.trx;
+			const pAvg = p.trx ? p.sales / p.trx : 0;
+			const trxChange = pctChange(s.trx, p.trx);
+			const avgChange = pctChange(avg, pAvg);
+			const detail = `${num(s.trx)} transaksi${trxChange != null ? ` (${signed(trxChange)})` : ''}, rata-rata ${short(avg)} per transaksi${avgChange != null ? ` (${signed(avgChange)})` : ''}.`;
+			const lead =
+				change == null || trxChange == null || avgChange == null || Math.abs(change) < 1
+					? 'Transaksi:'
+					: Math.abs(trxChange) >= Math.abs(avgChange)
+						? `Terutama karena jumlah transaksi ${trxChange >= 0 ? 'naik' : 'turun'}:`
+						: `Terutama karena nilai per transaksi ${avgChange >= 0 ? 'naik' : 'turun'}:`;
+			out.push({ tone: 'info', lead, text: detail });
+		}
+
+		// 3. rata-rata harian & hari aktif
+		const nDays = days(per.from, per.to);
+		const active = per.size === 1 ? series.filter((x) => x.sales > 0).length : 0;
+		if (nDays > 1)
+			out.push({
+				tone: 'info',
+				lead: `Rata-rata ${short(s.sales / nDays)} per hari`,
+				text: per.size === 1 ? `— ada penjualan di ${num(active)} dari ${num(nDays)} hari.` : `selama ${num(nDays)} hari.`
+			});
+
+		// 4. tertinggi & terendah
+		const idx = series.map((x, i) => [x.sales, i] as const).filter(([v]) => v > 0);
+		if (idx.length > 1) {
+			const hi = idx.reduce((a, b) => (b[0] > a[0] ? b : a));
+			const lo = idx.reduce((a, b) => (b[0] < a[0] ? b : a));
+			out.push({ tone: 'info', lead: `Tertinggi ${bucketText(hi[1])}`, text: `(${short(hi[0])}), terendah ${bucketText(lo[1])} (${short(lo[0])}).` });
+		}
+
+		// 5. arah tren dalam periode: paruh awal vs paruh akhir
+		if (series.length >= 4) {
+			const half = Math.floor(series.length / 2);
+			const sum = (xs: typeof series) => xs.reduce((t, x) => t + x.sales, 0) / Math.max(1, xs.length);
+			const a = sum(series.slice(0, half));
+			const b = sum(series.slice(series.length - half));
+			const t = pctChange(b, a);
+			if (t != null && Math.abs(t) >= 5)
+				out.push({ tone: t >= 0 ? 'up' : 'down', lead: `Tren ${t >= 0 ? 'menguat' : 'melemah'}`, text: `— paruh akhir periode ${pctText(t)} ${t >= 0 ? 'lebih tinggi' : 'lebih rendah'} dari paruh awal.` });
+			else if (t != null) out.push({ tone: 'info', lead: 'Tren stabil', text: '— paruh awal dan akhir periode relatif sama.' });
+		}
+
+		// 6. kontribusi customer terbesar
+		const topCh = chRows[0];
+		if (!channel && topCh && chRows.length > 1 && topCh.share >= 1)
+			out.push({ tone: 'info', lead: `${topCh.name} menyumbang ${pctText(topCh.share)}`, text: `dari total penjualan (${short(topCh.st.sales)}).` });
+
+		// 7. proyeksi akhir bulan (periode bulan berjalan)
+		if (from === monthStart(T) && to === T && month?.projected) {
+			const vsLast = month.last ? pctChange(month.projected, month.last) : null;
+			out.push({
+				tone: vsLast == null ? 'info' : vsLast >= 0 ? 'up' : 'down',
+				lead: `Proyeksi akhir bulan ${short(month.projected)}`,
+				text: vsLast == null ? 'dengan laju harian saat ini.' : `— ${pctText(vsLast)} ${vsLast >= 0 ? 'di atas' : 'di bawah'} bulan lalu (${short(month.last)}).`
+			});
+		}
+		return out;
+	});
+
 	const modules = $derived(visibleTree(MENU, (pth) => auth.can(pth)));
 	const filtered = $derived(!!channel || !!category || !!payment);
 	const shortDate = (s: string) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(s + 'T00:00:00')).replace(/\./g, '');
@@ -455,6 +540,23 @@
 				delta={!vsBeli}
 				ariaLabel="{vsBeli ? 'Penjualan vs pembelian' : `Tren ${METRICS.find((m) => m.key === metric)?.label}`} {periodText}"
 			/>
+			{#if !vsBeli && analysis.length}
+				<div class="mt-4 border-t border-stone-100 pt-4 dark:border-stone-800">
+					<h3 class="mb-2.5 flex items-center gap-1.5 text-sm font-medium"><Sparkles class="size-4 text-brand-500" /> Analisa Total Penjualan</h3>
+					<ul class="grid gap-x-6 gap-y-2 text-sm leading-snug sm:grid-cols-2">
+						{#each analysis as a (a.lead)}
+							<li class="flex gap-2.5">
+								<span class="mt-1.5 size-1.5 shrink-0 rounded-full {a.tone === 'up' ? 'bg-emerald-500' : a.tone === 'down' ? 'bg-rose-500' : 'bg-stone-300 dark:bg-stone-600'}" aria-hidden="true"></span>
+								<p class="text-stone-600 dark:text-stone-300">
+									<b class="font-medium {a.tone === 'up' ? 'text-emerald-700 dark:text-emerald-400' : a.tone === 'down' ? 'text-rose-700 dark:text-rose-400' : 'text-stone-900 dark:text-stone-100'}">{a.lead}</b>
+									{a.text}
+								</p>
+							</li>
+						{/each}
+					</ul>
+					{#if filtered}<p class="mt-2.5 text-[11px] text-stone-400">Analisa mengikuti filter yang aktif.</p>{/if}
+				</div>
+			{/if}
 			{#if vsBeli}
 				<p class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-stone-800">
 					{#if purchError}

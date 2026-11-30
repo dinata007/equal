@@ -10,6 +10,7 @@ import { seq, yy } from './codes.ts';
 import { HR } from './hr.ts';
 import { PRODUK } from './produk.ts';
 import { senja } from '../senja.ts';
+import { equalToko } from '../equal.ts';
 
 export type Values = Record<string, any>;
 
@@ -45,6 +46,8 @@ export interface Resource {
 	slim?: boolean;
 	/** baris dibuat proses lain (mis. proses artikel), bukan lewat form tambah */
 	noCreate?: boolean;
+	/** saringan SQL tetap untuk daftar & buka data (mis. hanya toko Equal) */
+	where?: string;
 	/** data anak yang ikut dihapus dalam transaksi yang sama: `tabel WHERE …` dengan @<kolom kunci> */
 	cascade?: string[];
 	/** dijalankan dalam transaksi setelah ubah / aktif-nonaktif, dengan kolom yang berubah */
@@ -67,6 +70,8 @@ export const RESOURCES: Record<string, Resource> = {
 		table: 'dbo.M_TOKO',
 		keys: ['toko_id'],
 		brand: { column: 'brand_id', open: true },
+		// hanya toko EQUALTREV
+		where: equalToko(),
 		order: 'toko_id',
 		stamp: { user: 'usrupd', time: 'usrtgl' },
 		// W_02_M01: "T" + 3 digit
