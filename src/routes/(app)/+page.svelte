@@ -7,7 +7,7 @@
 	import { loadProduksi } from '#lib/pages/beranda/produksi.ts';
 	import type { ProduksiData } from '#lib/server/produksi.ts';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
-	import { MAX_DAYS, MIN_DATE, buckets, loadSales, pctChange, payLabel, stats, type Sales } from '#lib/pages/beranda/penjualan.ts';
+	import { MAX_DAYS, MIN_DATE, buckets, loadSales, pctChange, payOptions, stats, type Sales } from '#lib/pages/beranda/penjualan.ts';
 	import { loadPurchases, type Purchases } from '#lib/pages/beranda/pembelian.ts';
 	import { loadStock, type Stock } from '#lib/pages/beranda/stok.ts';
 	import { auth } from '#lib/state/auth.svelte.ts';
@@ -937,7 +937,7 @@
 			<Select bind:value={category} options={[{ value: '', label: 'Semua kategori' }, ...categories]} label="Kategori" compact />
 		</div>
 		<div class="w-[calc(50%-0.25rem)] sm:w-44">
-			<Select bind:value={payment} options={[{ value: '', label: 'Semua jenis bayar' }, ...data.payments.map((value) => ({ value, label: payLabel(value) }))]} label="Jenis bayar" compact />
+			<Select bind:value={payment} options={[{ value: '', label: 'Semua jenis bayar' }, ...payOptions(data.payments)]} label="Jenis bayar" compact />
 		</div>
 		{#if filtered}
 			<button class="btn btn-ghost btn-sm" onclick={() => ((channel = ''), (category = ''), (payment = ''))}><RotateCcw class="size-3.5" /> Reset</button>
