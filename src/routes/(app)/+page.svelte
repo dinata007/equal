@@ -246,6 +246,9 @@
 	const stockByModel = $derived(new Map((produksi?.models ?? []).map((m) => [m[0], m[5]])));
 	const periodDays = $derived(days(per.from, per.to));
 	const coverOf = (stock: number | null, sold: number) => (stock == null || sold <= 0 ? null : Math.max(0, stock) / (sold / periodDays));
+	/** tanggal penerimaan pertama di toko EQUALTREV per kode model; umur = hari sejak tanggal itu sampai hari ini */
+	const receivedByModel = $derived(new Map((produksi?.models ?? []).filter((m) => m[6]).map((m) => [m[0], m[6]])));
+	const ageOf = (received: string) => (received ? Math.max(0, Math.round((Date.parse(T) - Date.parse(received)) / 864e5)) : null);
 
 	/** produk yang terjual pada periode & filter ini, urut terbesar */
 	const soldProducts = $derived.by(() => {
@@ -260,12 +263,13 @@
 			.map(([name, r]) => {
 				const model = data?.models[name] ?? '';
 				const stock = produksi ? (stockByModel.get(model) ?? 0) : null;
-				return { name, ...r, model, stock, cover: coverOf(stock, r.qty) };
+				const received = receivedByModel.get(model) ?? '';
+				return { name, ...r, model, stock, cover: coverOf(stock, r.qty), received, age: ageOf(received) };
 			})
 			.filter((r) => r[prodSort] > 0)
 			.sort((a, b) => b[prodSort] - a[prodSort]);
 	});
-	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; cover: number | null; bar: number };
+	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; cover: number | null; received: string; age: number | null; bar: number };
 	const withBar = (rows: (typeof soldProducts)[number][]): ProdRow[] => {
 		const max = Math.max(1, ...rows.map((r) => r[prodSort]));
 		return rows.map((r) => ({ ...r, bar: (r[prodSort] / max) * 100 }));
@@ -280,7 +284,7 @@
 	const bottomProducts = $derived.by<ProdRow[]>(() => {
 		const rows = (produksi?.models ?? [])
 			.filter((m) => m[5] > 0 && (!category || m[2] === category))
-			.map(([model, name, cat, qty, amount, stock]) => ({ name, cat, qty, amount, model, stock, cover: coverOf(stock, qty) }))
+			.map(([model, name, cat, qty, amount, stock, received]) => ({ name, cat, qty, amount, model, stock, cover: coverOf(stock, qty), received, age: ageOf(received) }))
 			.sort((a, b) => a[prodSort] - b[prodSort] || b.stock - a.stock)
 			.slice(0, PROD_LIMIT);
 		const max = Math.max(1, ...rows.map((r) => r.stock));
@@ -882,7 +886,10 @@
 		{/if}
 		<div class="min-w-0 flex-1">
 			<div class="flex items-baseline justify-between gap-3">
-				<span class="truncate text-sm font-medium">{r.name}</span>
+				<span class="flex min-w-0 items-baseline gap-1.5">
+					<span class="truncate text-sm font-medium">{r.name}</span>
+					{#if r.age != null}<span class="shrink-0 rounded bg-stone-100 px-1 text-[10px] text-stone-500 tabular-nums dark:bg-stone-800 dark:text-stone-400" title="Umur: diterima pertama di toko {fdate(r.received)}">umur {num(r.age)} hr</span>{/if}
+				</span>
 				<span class="shrink-0 text-sm font-medium tabular-nums">
 					{#if prodTab === 'bottom' && r.qty <= 0}<span class="text-rose-600 dark:text-rose-400">Tidak terjual</span>{:else}{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}{/if}
 				</span>
