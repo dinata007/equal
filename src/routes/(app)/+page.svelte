@@ -753,7 +753,7 @@
 	const prevPeriodText = $derived(`${shortDate(per.prevFrom)} s/d ${shortDate(per.prevTo)}`);
 </script>
 
-<svelte:head><title>Dashboard · Equal</title></svelte:head>
+<svelte:head><title>Dashboard · Equaltrev</title></svelte:head>
 
 {#snippet seg<K extends string>(opts: { key: K; label: string }[], value: K, set: (k: K) => void, label: string)}
 	<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label={label}>

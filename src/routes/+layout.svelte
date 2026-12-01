@@ -22,7 +22,7 @@
 </script>
 
 <svelte:head>
-	<title>Equal ERP</title>
+	<title>Equaltrev ERP</title>
 </svelte:head>
 
 {@render children()}
