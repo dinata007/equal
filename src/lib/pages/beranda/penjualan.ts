@@ -117,8 +117,8 @@ export const pctChange = (cur: number, prev: number) => (prev ? ((cur - prev) / 
 
 /* ---------------- muat ---------------- */
 
-/** rentang + periode pembanding dikirim sekaligus; API penjualan mengizinkan hingga 600 hari */
-export const MAX_DAYS = 300;
+/** rentang + periode pembanding dikirim sekaligus (2 × 400 hari); API penjualan/produksi mengizinkan hingga 800 hari, stok 830 */
+export const MAX_DAYS = 400;
 /** data terlama di database lama */
 export const MIN_DATE = '2020-07-01';
 

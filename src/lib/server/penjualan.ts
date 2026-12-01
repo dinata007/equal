@@ -26,7 +26,7 @@ export interface PenjualanData {
 const TTL = 5 * 60_000;
 /** muat ulang paksa paling cepat tiap 15 detik */
 const MIN_FRESH = 15_000;
-const MAX_SPAN_DAYS = 600;
+const MAX_SPAN_DAYS = 800;
 const cache = new Map<string, { at: number; data: Promise<PenjualanData> }>();
 
 const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
