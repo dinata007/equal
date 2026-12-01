@@ -25,7 +25,7 @@
 				<p class="text-xl font-semibold tabular-nums">{num(stock.level(date)?.qty ?? 0)} pcs</p>
 			</div>
 			<div>
-				<p class="text-[11px] text-stone-400">Nilai persediaan</p>
+				<p class="text-[11px] text-stone-400">Nilai persediaan <span class="text-stone-400/80">· qty × harga beli</span></p>
 				<p class="text-xl font-semibold tabular-nums" title={money(stock.level(date)?.nilai ?? 0)}>{short(stock.level(date)?.nilai ?? 0)}</p>
 			</div>
 		</div>

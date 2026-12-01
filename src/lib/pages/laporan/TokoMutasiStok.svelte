@@ -97,6 +97,6 @@
 		<div class="card overflow-clip">
 			<DataTable rows={rows} {columns} bind:query rowKey={(r) => r.id} searchPlaceholder="Cari produk…" exportName="Mutasi Stok {location} {from} sd {to}" onrow={openCard} />
 		</div>
-		<p class="no-print mt-2 text-xs text-stone-400">Klik baris untuk membuka kartu stok. Nilai persediaan dihitung dari jumlah stok × harga jual master.</p>
+		<p class="no-print mt-2 text-xs text-stone-400">Klik baris untuk membuka kartu stok. Nilai persediaan dihitung dari jumlah stok × harga beli (kolom hjual master produk).</p>
 	{/if}
 </ReportShell>

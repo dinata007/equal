@@ -1,7 +1,7 @@
 /**
  * Posisi stok toko untuk Dashboard. Hanya baca, mengikuti rumus laporan PowerBuilder w_02b_r01_acc /
  * d_02b_r01_acc: saldo S_AWAL_TOKO + mutasi TERIMA, RETUR, JUAL, dan RETUR JUAL.
- * Nilai akhir = qty × M_PRODUK.hjual (dipetakan sebagai hbeli di DataWindow tersebut).
+ * Nilai akhir = qty × M_PRODUK.hjual. Di Equal kolom hjual dianggap Harga Beli (di DataWindow tersebut juga dipetakan sebagai hbeli).
  */
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
