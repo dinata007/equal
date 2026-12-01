@@ -46,8 +46,8 @@
 		});
 	}
 
+	/** tab tabel rincian; kolom Kategori selalu tampil di depan */
 	const TABS = [
-		{ k: 'kategori', l: 'Kategori' },
 		{ k: 'bahan', l: 'Bahan' },
 		{ k: 'warna', l: 'Warna' },
 		{ k: 'size', l: 'Size' },
@@ -57,15 +57,17 @@
 		{ k: 'model', l: 'Model' }
 	] as const;
 	type Tab = (typeof TABS)[number]['k'];
-	let tab = $state<Tab>('kategori');
+	let tab = $state<Tab>('bahan');
 	let showAll = $state(false);
 
-	const dims = $derived(data ? (Object.fromEntries(TABS.map((t) => [t.k, items(data!.dims[t.k])])) as Record<Tab, Item[]>) : null);
-	/** tabel: tab Kategori per kategori; tab lain per kategori × atribut (kolom Kategori tetap tampil) */
+	/** per atribut (termasuk kategori), untuk ringkasan */
+	const DIMS = ['kategori', ...TABS.map((t) => t.k)] as const;
+	const dims = $derived(data ? (Object.fromEntries(DIMS.map((k) => [k, items(data!.dims[k])])) as Record<(typeof DIMS)[number], Item[]>) : null);
+	/** tabel: per kategori × atribut tab terpilih */
 	const crossItems = (rows: CrossRow[]): Item[] => items(rows.map((r) => r.slice(1) as DimRow)).map((x, i) => ({ ...x, id: `${rows[i][0]}|${x.id}`, kat: rows[i][0] }));
 	const rows = $derived.by(() => {
 		if (!data || !dims) return [];
-		const list = tab === 'kategori' ? [...dims.kategori] : crossItems(data.cross?.[tab] ?? []);
+		const list = crossItems(data.cross?.[tab] ?? []);
 		// size: per kategori lalu urutan ukuran; lainnya: saran produksi terbesar, lalu paling laku
 		if (tab === 'size') list.sort((a, b) => (a.kat ?? '').localeCompare(b.kat ?? '') || a.order - b.order || a.name.localeCompare(b.name));
 		else list.sort((a, b) => b.saran - a.saran || b.sold - a.sold);
@@ -169,10 +171,10 @@
 		</div>
 
 		<div class="overflow-x-auto">
-			<table class="table-erp {tab === 'kategori' ? 'min-w-[640px]' : 'min-w-[760px]'}">
+			<table class="table-erp min-w-[760px]">
 				<thead>
 					<tr>
-						{#if tab !== 'kategori'}<th>Kategori</th>{/if}
+						<th>Kategori</th>
 						<th>{TABS.find((t) => t.k === tab)?.l}</th>
 						<th class="text-right">Terjual</th>
 						<th class="text-right">Tren</th>
@@ -184,7 +186,7 @@
 				<tbody>
 					{#each visible as x (x.id)}
 						<tr>
-							{#if tab !== 'kategori'}<td class="max-w-40 truncate text-stone-500 dark:text-stone-400" title={x.kat}>{x.kat}</td>{/if}
+							<td class="max-w-40 truncate text-stone-500 dark:text-stone-400" title={x.kat}>{x.kat}</td>
 							<td class="max-w-56 truncate font-medium" title={x.name}>{x.name}</td>
 							<td class="num whitespace-nowrap">{num(x.sold)} <span class="text-xs text-stone-400">{pct(x.share)}</span></td>
 							<td class="num whitespace-nowrap">
@@ -203,7 +205,7 @@
 							</td>
 						</tr>
 					{:else}
-						<tr><td colspan={tab === 'kategori' ? 6 : 7} class="py-6 text-center text-stone-400">Belum ada data</td></tr>
+						<tr><td colspan="7" class="py-6 text-center text-stone-400">Belum ada data</td></tr>
 					{/each}
 				</tbody>
 			</table>
