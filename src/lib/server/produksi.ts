@@ -17,6 +17,8 @@ export type Dimension = (typeof DIMENSIONS)[number];
 
 /** [kode, nama, terjual periode ini (pcs), terjual pembanding (pcs), nilai periode ini, stok akhir (pcs), urutan] */
 export type DimRow = [string, string, number, number, number, number, number];
+/** rincian per kategori × atribut: [nama kategori, ...DimRow] */
+export type CrossRow = [string, ...DimRow];
 
 export interface ProduksiData {
 	at: string;
@@ -25,6 +27,8 @@ export interface ProduksiData {
 	/** false bila saldo awal bulan stok belum ada */
 	stockReady: boolean;
 	dims: Record<Dimension, DimRow[]>;
+	/** atribut (selain kategori) dipecah per kategori, untuk tabel dengan kolom Kategori */
+	cross: Record<Exclude<Dimension, 'kategori'>, CrossRow[]>;
 	/** semua model yang terjual periode ini atau masih ada stoknya: [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs] */
 	models: ModelRow[];
 }
@@ -143,6 +147,26 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		if (dim === 'model') list = list.filter((x) => x[2] > 0).sort((a, b) => b[2] - a[2]).slice(0, 30);
 		dims[dim] = list;
 	}
+	const cross = {} as ProduksiData['cross'];
+	for (const dim of DIMENSIONS) {
+		if (dim === 'kategori') continue;
+		const [k, n, u] = keys[dim];
+		const m = new Map<string, CrossRow>();
+		for (const x of rows) {
+			const kat = String(x.kat_n ?? '-').trim() || '-';
+			const id = String(x[k] ?? '').trim() || '-';
+			const key = `${String(x.kat ?? '').trim()}|${id}`;
+			const row = m.get(key) ?? [kat, id, String(x[n] ?? '-').trim() || '-', 0, 0, 0, 0, u ? Number(x[u]) || 999 : 0];
+			row[3] += +x.qty_cur || 0;
+			row[4] += +x.qty_prev || 0;
+			row[5] += Math.round(+x.amt_cur || 0);
+			row[6] += +x.stock || 0;
+			m.set(key, row);
+		}
+		let list = [...m.values()].filter((x) => x[3] || x[4] || x[6]);
+		if (dim === 'model') list = list.filter((x) => x[3] > 0).sort((a, b) => b[3] - a[3]).slice(0, 30);
+		cross[dim] = list;
+	}
 	const byModel = new Map<string, ModelRow>();
 	for (const x of rows) {
 		const id = String(x.mdl ?? '').trim();
@@ -154,7 +178,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		byModel.set(id, m);
 	}
 	const models = [...byModel.values()].filter((m) => m[3] > 0 || m[5] > 0);
-	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, models };
+	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, cross, models };
 }
 
 export async function produksi(user: SessionUser, q: URLSearchParams): Promise<ProduksiData> {
