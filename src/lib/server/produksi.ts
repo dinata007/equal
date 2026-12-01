@@ -4,6 +4,7 @@
  * Aturan sama dengan Dashboard: toko EQUALTREV saja, brand produk dalam cakupan pengguna.
  * - penjualan: T_TOKO1/2 JUAL, JUAL OL, KIRIM MP (sama dengan /api/penjualan), qty per baris detail
  * - stok: saldo S_AWAL_TOKO awal bulan + mutasi TERIMA / RETUR / JUAL / RETUR JUAL s.d. akhir periode (sama dengan /api/stok)
+ * - tanggal terima: penerimaan (TERIMA) pertama tiap model di toko EQUALTREV, untuk umur produk
  */
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
@@ -25,11 +26,14 @@ export interface ProduksiData {
 	/** false bila saldo awal bulan stok belum ada */
 	stockReady: boolean;
 	dims: Record<Dimension, DimRow[]>;
-	/** semua model yang terjual periode ini atau masih ada stoknya: [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs] */
+	/**
+	 * semua model yang terjual periode ini atau masih ada stoknya:
+	 * [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs, tanggal terima pertama di toko (yyyy-mm-dd, '' bila tidak ada)]
+	 */
 	models: ModelRow[];
 }
 
-export type ModelRow = [string, string, string, number, number, number];
+export type ModelRow = [string, string, string, number, number, number, string];
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
@@ -111,8 +115,19 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		LEFT JOIN ${senja('M_SUPPLIER')} sp ON RTRIM(sp.supp_id) = COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id)) AND RTRIM(sp.brand_id) = RTRIM(p.brand_id)
 		WHERE ${brand} AND (s.produk_id IS NOT NULL OR ISNULL(k.qty, 0) <> 0)
 		GROUP BY p.grup_dept, d.nama, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama, p.supp_id, m.supp_id, sp.nama,
-		         p.model_id, m.model_id_lama, m.model_produk, m.nama;`);
-	const [readyRows, rows] = r.recordsets as unknown as [{ ready: boolean }[], Record<string, any>[]];
+		         p.model_id, m.model_id_lama, m.model_produk, m.nama;
+
+		-- penerimaan pertama di toko EQUALTREV (umur produk), hanya untuk model yang terjual / masih berstok di atas
+		SELECT DISTINCT p.model_id INTO #mdl FROM M_PRODUK p
+		WHERE p.produk_id IN (SELECT produk_id FROM #sold UNION SELECT produk_id FROM #stock WHERE qty <> 0);
+		SELECT p.produk_id, p.model_id INTO #art FROM M_PRODUK p JOIN #mdl x ON x.model_id = p.model_id WHERE ${brand};
+		SELECT RTRIM(a.model_id) mdl, CONVERT(char(10), MIN(g.tgl), 23) d
+		FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+		JOIN #art a ON a.produk_id = l.produk_id
+		WHERE g.tipe_trans = 'TERIMA' AND g.toko_id IN ${EQUAL_TOKO_IDS}
+		GROUP BY a.model_id;`);
+	const [readyRows, rows, recvRows] = r.recordsets as unknown as [{ ready: boolean }[], Record<string, any>[], { mdl: string; d: string }[]];
+	const received = new Map(recvRows.map((x) => [String(x.mdl).trim(), String(x.d ?? '').trim()]));
 
 	const keys: Record<Dimension, [string, string, string?]> = {
 		kategori: ['kat', 'kat_n'],
@@ -147,7 +162,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 	for (const x of rows) {
 		const id = String(x.mdl ?? '').trim();
 		if (!id) continue;
-		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0];
+		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0, received.get(id) ?? ''];
 		m[3] += +x.qty_cur || 0;
 		m[4] += Math.round(+x.amt_cur || 0);
 		m[5] += +x.stock || 0;
