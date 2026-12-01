@@ -135,3 +135,9 @@ export function loadSales(from: string, to: string, fresh = false, brand = ''): 
 	p.catch(() => cache.get(key) === p && cache.delete(key));
 	return p;
 }
+
+/** Nama jenis bayar untuk tampilan (nilai asli database tetap dipakai untuk filter): UTANG ditampilkan HUTANG */
+export const payLabel = (value: string) => {
+	const v = value.trim();
+	return !v ? '(kosong)' : v.toUpperCase() === 'UTANG' ? 'HUTANG' : v;
+};
