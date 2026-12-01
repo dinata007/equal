@@ -23,7 +23,7 @@ export interface StokData {
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
-const MAX_SPAN_DAYS = 830;
+const MAX_SPAN_DAYS = 750;
 const cache = new Map<string, { at: number; data: Promise<StokData> }>();
 const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 
