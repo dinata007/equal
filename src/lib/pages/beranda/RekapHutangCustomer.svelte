@@ -93,7 +93,7 @@
 				searchPlaceholder="Cari customer…"
 				exportName="Rekap Hutang Customer"
 				empty="Tidak ada customer dengan sisa hutang"
-				maxHeight="28rem"
+				pageSize={10}
 			/>
 		</div>
 	{/if}

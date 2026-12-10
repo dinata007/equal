@@ -29,11 +29,14 @@ export interface ProduksiData {
 	dims: Record<Dimension, DimRow[]>;
 	/** atribut (selain kategori) dipecah per kategori, untuk tabel dengan kolom Kategori */
 	cross: Record<Exclude<Dimension, 'kategori'>, CrossRow[]>;
-	/** semua model yang terjual periode ini atau masih ada stoknya: [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs] */
+	/**
+	 * semua model yang terjual periode ini atau masih ada stoknya:
+	 * [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs, tgl pertama diterima toko, tgl jual terakhir] (YYYY-MM-DD, s.d. akhir periode)
+	 */
 	models: ModelRow[];
 }
 
-export type ModelRow = [string, string, string, number, number, number];
+export type ModelRow = [string, string, string, number, number, number, string | null, string | null];
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
@@ -84,6 +87,17 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 			  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
 		) x GROUP BY produk_id;
 
+		-- per artikel: tanggal pertama kali diterima toko (TERIMA) & tanggal jual terakhir, s.d. akhir periode
+		SELECT l.produk_id,
+		       MIN(CASE WHEN g.tipe_trans = 'TERIMA' THEN g.tgl END) tgl_terima,
+		       MAX(CASE WHEN g.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP') AND (g.total > 0 OR UPPER(ISNULL(g.tipe_bayar, 'BOOKING')) = 'BOOKING') THEN g.tgl END) tgl_jual
+		INTO #dates
+		FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+		WHERE g.tgl < DATEADD(DAY, 1, @t)
+		  AND g.toko_id IN ${EQUAL_TOKO_IDS}
+		  AND g.tipe_trans IN ('TERIMA', 'JUAL', 'JUAL OL', 'KIRIM MP')
+		GROUP BY l.produk_id;
+
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM S_AWAL_TOKO a WHERE CAST(a.periode AS date) = @anchor AND a.toko_id IN ${EQUAL_TOKO_IDS}) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END ready;
 
 		-- per artikel + atributnya (hanya yang terjual atau masih ada stok)
@@ -99,10 +113,12 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(m.supp_id), ''), 'Tanpa supplier')) sup_n,
 		       RTRIM(p.model_id) mdl,
 		       RTRIM(COALESCE(NULLIF(RTRIM(m.model_id_lama), ''), NULLIF(RTRIM(m.model_produk), ''), m.nama, p.model_id)) mdl_n,
-		       SUM(ISNULL(s.qty_cur, 0)) qty_cur, SUM(ISNULL(s.qty_prev, 0)) qty_prev, SUM(ISNULL(s.amt_cur, 0)) amt_cur, SUM(ISNULL(k.qty, 0)) stock
+		       SUM(ISNULL(s.qty_cur, 0)) qty_cur, SUM(ISNULL(s.qty_prev, 0)) qty_prev, SUM(ISNULL(s.amt_cur, 0)) amt_cur, SUM(ISNULL(k.qty, 0)) stock,
+		       CONVERT(char(10), MIN(dt.tgl_terima), 23) tgl_terima, CONVERT(char(10), MAX(dt.tgl_jual), 23) tgl_jual
 		FROM M_PRODUK p
 		LEFT JOIN #sold s ON s.produk_id = p.produk_id
 		LEFT JOIN #stock k ON k.produk_id = p.produk_id
+		LEFT JOIN #dates dt ON dt.produk_id = p.produk_id
 		LEFT JOIN M_PRODUK_DEPT d ON d.grup_dept = p.grup_dept
 		LEFT JOIN M_PRODUK_BAHAN bh ON bh.bahan_id = p.bahan_id
 		LEFT JOIN M_PRODUK_WARNA w ON w.warna_id = p.warna_id
@@ -171,10 +187,15 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 	for (const x of rows) {
 		const id = String(x.mdl ?? '').trim();
 		if (!id) continue;
-		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0];
+		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0, null, null];
 		m[3] += +x.qty_cur || 0;
 		m[4] += Math.round(+x.amt_cur || 0);
 		m[5] += +x.stock || 0;
+		// model: terima paling awal & jual paling akhir dari semua artikelnya
+		const terima = x.tgl_terima ? String(x.tgl_terima) : null;
+		const jual = x.tgl_jual ? String(x.tgl_jual) : null;
+		if (terima && (!m[6] || terima < m[6])) m[6] = terima;
+		if (jual && (!m[7] || jual > m[7])) m[7] = jual;
 		byModel.set(id, m);
 	}
 	const models = [...byModel.values()].filter((m) => m[3] > 0 || m[5] > 0);
