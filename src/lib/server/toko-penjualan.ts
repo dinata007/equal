@@ -106,8 +106,17 @@ export async function tokoPenjualan(user: SessionUser, from: unknown, to: unknow
 	req.input('store', sql.VarChar(10), store);
 	req.input('storeList', sql.VarChar(10), assignedStore);
 	req.input('payment', sql.VarChar(10), payment);
+	// Nota & customernya disaring dulu ke temp table: join langsung ke CTE Customers (kolom RTRIM, tanpa index)
+	// dan filter toko berupa subquery LIKE membuat SQL Server memilih rencana buruk (±4,4 dtk → ±1,2 dtk, hasil identik).
 	const result = await req.query(`
 		SET NOCOUNT ON;
+		SELECT a.* INTO #n FROM dbo.T_TOKO1 a
+		WHERE a.tgl >= @from AND a.tgl < DATEADD(DAY, 1, @to)
+		  AND a.tipe_trans = 'JUAL'
+		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
+		  AND (@payment = '' OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = @payment);
+
 		WITH Customers AS (
 			SELECT RTRIM(site_id) AS site_id, RTRIM(toko_id) AS cust_id, nama, '' AS pulau, '' AS wilayah, '1' AS grosir
 			FROM dbo.M_TOKO
@@ -116,6 +125,8 @@ export async function tokoPenjualan(user: SessionUser, from: unknown, to: unknow
 			FROM dbo.M_CUSTOMER
 			WHERE NOT EXISTS (SELECT 1 FROM dbo.M_TOKO t WHERE RTRIM(t.site_id) = RTRIM(M_CUSTOMER.site_id) AND RTRIM(t.toko_id) = RTRIM(M_CUSTOMER.cust_id))
 		)
+		SELECT c.* INTO #c FROM Customers c WHERE EXISTS (SELECT 1 FROM #n a WHERE a.site_id = c.site_id AND a.cust_id = c.cust_id);
+
 		SELECT
 			RTRIM(a.site_id) + ':' + RTRIM(a.bukti) + ':' + CONVERT(varchar(10), ROW_NUMBER() OVER (PARTITION BY a.site_id, a.bukti ORDER BY b.usrtgl, b.produk_id)) AS id,
 			RTRIM(a.site_id) + ':' + RTRIM(a.bukti) AS documentId,
@@ -156,16 +167,12 @@ export async function tokoPenjualan(user: SessionUser, from: unknown, to: unknow
 			CASE WHEN c.grosir = '1' THEN 0 ELSE ISNULL(b.total, 0) END AS barcodeTotal,
 			CAST(0 AS int) AS lines,
 			ISNULL(b.total, 0) AS total
-		FROM dbo.T_TOKO1 a
+		FROM #n a
 		INNER JOIN dbo.T_TOKO2 b ON a.site_id = b.site_id AND a.bukti = b.bukti
-		INNER JOIN Customers c ON a.site_id = c.site_id AND a.cust_id = c.cust_id
+		INNER JOIN #c c ON a.site_id = c.site_id AND a.cust_id = c.cust_id
 		INNER JOIN dbo.M_PRODUK p ON b.produk_id = p.produk_id
-		WHERE a.tgl >= @from AND a.tgl < DATEADD(DAY, 1, @to)
-		  AND a.tipe_trans = 'JUAL'
-		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
-		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
-		  AND (@payment = '' OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = @payment)
 		ORDER BY a.tgl ASC, a.bukti DESC, rowNo ASC;
+		DROP TABLE #n; DROP TABLE #c;
 
 		SELECT RTRIM(toko_id) AS value, RTRIM(nama) AS label
 		FROM dbo.M_TOKO

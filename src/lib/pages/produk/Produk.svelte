@@ -42,6 +42,7 @@
 	/** jumlah foto per kode model (kolom Foto) */
 	let fotos = $state.raw<Record<string, number>>(fotoCache);
 
+	const LOOKUPS = ['supplier', 'produk-dept', 'produk-jenis', 'produk-bahan', 'produk-aplikasi'];
 	let seq = 0;
 	async function load() {
 		const my = ++seq;
@@ -49,6 +50,8 @@
 		loadError = '';
 		// jumlah foto dimuat bersamaan; gagal (mis. folder tidak bisa dibaca) tidak menggagalkan daftar
 		const counts = api<{ counts: Record<string, number> }>('/api/produk-foto').catch(() => null);
+		// lookup kolom dimuat bersamaan dengan daftar (bukan baru saat baris pertama tampil)
+		for (const s of LOOKUPS) void lookups.load(s).catch(() => {});
 		try {
 			const r = await api<{ rows: Row[] }>(`${url}?brand_id=${BRAND}`);
 			if (my === seq) rows = cache = r.rows;

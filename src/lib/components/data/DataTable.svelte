@@ -27,7 +27,7 @@
 	import Pager from '../ui/Pager.svelte';
 	import ColumnsPanel from './grid/ColumnsPanel.svelte';
 	import ExcelFilter from './grid/ExcelFilter.svelte';
-	import { autoWidth, blankPrefs, compare, compile, describe, filterType, fitWidth, highlight, isActive, loadPrefs, savePrefs, text, val, vkey, vlabel } from './grid/core.ts';
+	import { autoWidth, blankPrefs, compare, compile, describe, filterType, fitWidth, highlight, isActive, loadPrefs, savePrefs, text, textCompare, val, vkey, vlabel } from './grid/core.ts';
 	import type { BulkAction, Col, FilterType, FilterValue, SortKey } from './types';
 
 	let {
@@ -193,7 +193,7 @@
 		const cur = filters[key];
 		if (cur?.kind === 'values') for (const v of cur.values) if (!counts.has(v)) counts.set(v, 0);
 		const cmp =
-			type === 'number' ? (a: string, b: string) => Number(a) - Number(b) : type === 'date' ? (a: string, b: string) => a.localeCompare(b) : (a: string, b: string) => a.localeCompare(b, 'id', { numeric: true });
+			type === 'number' ? (a: string, b: string) => Number(a) - Number(b) : type === 'date' ? (a: string, b: string) => a.localeCompare(b) : textCompare;
 		// "(Kosong)" selalu di akhir, seperti Excel
 		return [...counts]
 			.sort(([a], [b]) => (!a ? 1 : !b ? -1 : cmp(a, b)))
@@ -327,12 +327,15 @@
 	const firstVis = $derived(shown.length ? Math.min(shown.length, Math.floor(scrollTop / RH) + 1) : 0);
 	const lastVis = $derived(Math.max(firstVis, Math.min(shown.length, Math.floor((scrollTop + viewH - headH - fh) / RH))));
 
-	// tinggi baris sebenarnya (border & font bisa membuat ukuran berbeda dari nominal)
+	// tinggi baris sebenarnya (border & font bisa membuat ukuran berbeda dari nominal).
+	// Jangan bergantung pada `slice` (array baru tiap RH berubah) dan jangan reset `measured` ke 0: keduanya
+	// membuat efek ini memicu dirinya sendiri lewat RH → slice → efek, loop microtask tanpa akhir (tab membeku)
+	// begitu tinggi asli ≠ nominal.
+	const hasRows = $derived(slice.length > 0);
 	$effect(() => {
 		void appearance.prefs.textSize;
 		void prefs.density;
-		measured = 0;
-		if (!slice.length) return;
+		if (!hasRows) return;
 		tick().then(() => {
 			const h = tbodyEl?.querySelector('tr[data-row]')?.getBoundingClientRect().height ?? 0;
 			if (h && Math.abs(h - measured) > 0.1) measured = h;

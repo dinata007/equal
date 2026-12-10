@@ -33,21 +33,27 @@ export async function tokoFastMoving(user: SessionUser, year: unknown, selectedS
 	req.input('to', sql.Date, `${y + 1}-01-01`);
 	req.input('store', sql.VarChar(5), store);
 	const brand = brandWhere(req, 'p.brand_id', false, brandScope(user));
+	// nota TERIMA & JUAL s.d. akhir tahun disaring sekali ke #n, dipakai fakta jual & sell-through
+	// (filter toko berupa subquery LIKE membuat join langsung ke T_TOKO1 lebih lambat)
 	const result = await req.query(`
 		SET NOCOUNT ON;
+		SELECT a.site_id, a.bukti, a.tgl, a.tipe_trans, a.tipe_bayar INTO #n FROM dbo.T_TOKO1 a
+		WHERE a.tgl < @to
+		  AND a.tipe_trans IN ('TERIMA', 'JUAL')
+		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS};
+
 		SELECT RTRIM(p.model_id) AS model_id,
 		       CASE WHEN DATEDIFF(DAY, @from, a.tgl) / 14 > ${FAST_PERIODS - 1} THEN ${FAST_PERIODS - 1} ELSE DATEDIFF(DAY, @from, a.tgl) / 14 END AS per,
 		       SUM(ISNULL(l.qty, 0)) AS qty,
 		       SUM((ISNULL(l.qty, 0) * ISNULL(l.harga, 0)) - ISNULL(l.disc_rp, 0)) AS amt
 		INTO #f
-		FROM dbo.T_TOKO1 a
+		FROM #n a
 		JOIN dbo.T_TOKO2 l ON l.site_id = a.site_id AND l.bukti = a.bukti
 		JOIN dbo.M_PRODUK p ON p.produk_id = l.produk_id
-		WHERE a.tgl >= @from AND a.tgl < @to
+		WHERE a.tgl >= @from
 		  AND a.tipe_trans = 'JUAL'
 		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
-		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
-		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		  AND ${brand}
 		GROUP BY RTRIM(p.model_id), CASE WHEN DATEDIFF(DAY, @from, a.tgl) / 14 > ${FAST_PERIODS - 1} THEN ${FAST_PERIODS - 1} ELSE DATEDIFF(DAY, @from, a.tgl) / 14 END
 		HAVING SUM(ISNULL(l.qty, 0)) <> 0;
@@ -66,16 +72,12 @@ export async function tokoFastMoving(user: SessionUser, year: unknown, selectedS
 		SELECT RTRIM(p.model_id) AS model_id,
 		       SUM(CASE WHEN a.tipe_trans = 'TERIMA' THEN ISNULL(l.qty, 0) ELSE 0 END) AS terima,
 		       SUM(CASE WHEN a.tipe_trans = 'JUAL' AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL' THEN ISNULL(l.qty, 0) ELSE 0 END) AS jual
-		FROM dbo.T_TOKO1 a
+		FROM #n a
 		JOIN dbo.T_TOKO2 l ON l.site_id = a.site_id AND l.bukti = a.bukti
 		JOIN dbo.M_PRODUK p ON p.produk_id = l.produk_id
-		WHERE a.tgl < @to
-		  AND a.tipe_trans IN ('TERIMA', 'JUAL')
-		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
-		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
-		  AND p.model_id IN (SELECT model_id FROM #f)
+		WHERE p.model_id IN (SELECT model_id FROM #f)
 		GROUP BY RTRIM(p.model_id);
-		DROP TABLE #f;`);
+		DROP TABLE #f; DROP TABLE #n;`);
 	const [designRows, factRows, stRows] = result.recordsets as unknown as [Record<string, unknown>[], Record<string, unknown>[], Record<string, unknown>[]];
 	const text = (v: unknown) => String(v ?? '').trim() || '-';
 	const st = new Map(stRows.map((r) => [text(r.model_id), [Math.round(Number(r.terima) || 0), Math.round(Number(r.jual) || 0)] as const]));
