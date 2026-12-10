@@ -13,6 +13,7 @@
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { ApiError, api } from '#lib/util/api.ts';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
+	import Pager from '#lib/components/ui/Pager.svelte';
 	import FotoPanel from '#lib/pages/produk/FotoPanel.svelte';
 	import type { Row } from '#lib/domain/types.ts';
 	import { addDays, date as fdate, monthStart, money, num, short, today } from '#lib/util/format.ts';
@@ -242,10 +243,10 @@
 			.catch((e) => my === produksiSeq && (produksiError = e instanceof ApiError ? e.message : 'Analisa produksi gagal dimuat'))
 			.finally(() => my === produksiSeq && (produksiLoading = false));
 	});
-	/** stok sekarang (toko EQUALTREV, akhir periode) per kode model */
-	const stockByModel = $derived(new Map((produksi?.models ?? []).map((m) => [m[0], m[5]])));
-	const periodDays = $derived(days(per.from, per.to));
-	const coverOf = (stock: number | null, sold: number) => (stock == null || sold <= 0 ? null : Math.max(0, stock) / (sold / periodDays));
+	/** data per kode model: stok sekarang (toko EQUALTREV, akhir periode), tgl pertama diterima & tgl jual terakhir */
+	const modelInfo = $derived(new Map((produksi?.models ?? []).map((m) => [m[0], m])));
+	/** lama hari dari tgl pertama barang diterima toko s.d. tgl jual terakhir; null bila salah satu tidak ada */
+	const lifeOf = (terima: string | null, jual: string | null) => (terima && jual && jual >= terima ? days(terima, jual) - 1 : null);
 
 	/** produk yang terjual pada periode & filter ini, urut terbesar */
 	const soldProducts = $derived.by(() => {
@@ -259,13 +260,16 @@
 		return [...m.entries()]
 			.map(([name, r]) => {
 				const model = data?.models[name] ?? '';
-				const stock = produksi ? (stockByModel.get(model) ?? 0) : null;
-				return { name, ...r, model, stock, cover: coverOf(stock, r.qty) };
+				const info = modelInfo.get(model);
+				const stock = produksi ? (info?.[5] ?? 0) : null;
+				const terima = info?.[6] ?? null;
+				const lastSale = info?.[7] ?? null;
+				return { name, ...r, model, stock, terima, lastSale, life: lifeOf(terima, lastSale) };
 			})
 			.filter((r) => r[prodSort] > 0)
 			.sort((a, b) => b[prodSort] - a[prodSort]);
 	});
-	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; cover: number | null; bar: number };
+	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; terima: string | null; lastSale: string | null; life: number | null; bar: number };
 	const withBar = (rows: (typeof soldProducts)[number][]): ProdRow[] => {
 		const max = Math.max(1, ...rows.map((r) => r[prodSort]));
 		return rows.map((r) => ({ ...r, bar: (r[prodSort] / max) * 100 }));
@@ -280,7 +284,7 @@
 	const bottomProducts = $derived.by<ProdRow[]>(() => {
 		const rows = (produksi?.models ?? [])
 			.filter((m) => m[5] > 0 && (!category || m[2] === category))
-			.map(([model, name, cat, qty, amount, stock]) => ({ name, cat, qty, amount, model, stock, cover: coverOf(stock, qty) }))
+			.map(([model, name, cat, qty, amount, stock, terima, lastSale]) => ({ name, cat, qty, amount, model, stock, terima, lastSale, life: lifeOf(terima, lastSale) }))
 			.sort((a, b) => a[prodSort] - b[prodSort] || b.stock - a.stock)
 			.slice(0, PROD_LIMIT);
 		const max = Math.max(1, ...rows.map((r) => r.stock));
@@ -290,7 +294,17 @@
 	const unsoldCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && m[3] <= 0 && (!category || m[2] === category)).length);
 	let prodTab = $state<'top' | 'bottom'>('top');
 	const prodList = $derived(prodTab === 'top' ? topProducts : bottomProducts);
-	let prodOpen = $state(false);
+	/* 10 per halaman, pilihan nomor halaman di bawah daftar */
+	const PROD_PAGE = 10;
+	let prodPage = $state(0);
+	const prodPages = $derived(Math.max(1, Math.ceil(prodList.length / PROD_PAGE)));
+	const prodCurPage = $derived(Math.min(prodPage, prodPages - 1));
+	const prodStart = $derived(prodCurPage * PROD_PAGE);
+	$effect(() => {
+		void prodTab;
+		void prodSort;
+		prodPage = 0;
+	});
 
 	/* foto produk (folder PRODUK_FOTO_DIR): hanya untuk pengguna dengan akses menu Produk */
 	const canFoto = $derived(auth.can('/inventory/master/produk'));
@@ -893,9 +907,10 @@
 				<span class="shrink-0 text-right text-[11px] text-stone-400 tabular-nums">
 					{#if prodTab === 'top'}{prodSort === 'qty' ? short(r.amount) : num(r.qty) + ' pcs'} · {/if}
 					{#if r.stock == null}<span class="text-stone-300 dark:text-stone-600">stok …</span>
-					{:else}<span class={r.stock <= 0 ? 'font-medium text-rose-600 dark:text-rose-400' : r.cover != null && r.cover < 14 ? 'font-medium text-amber-600 dark:text-amber-400' : 'text-stone-500 dark:text-stone-400'}
-							>stok {num(r.stock)}{r.stock <= 0 ? ' (habis)' : r.cover != null ? ` · ±${num(Math.round(r.cover))} hr` : ''}</span
-						>{/if}
+					{:else}<span class={r.stock <= 0 ? 'font-medium text-rose-600 dark:text-rose-400' : 'text-stone-500 dark:text-stone-400'}>stok {num(r.stock)}{r.stock <= 0 ? ' (habis)' : ''}</span>{/if}
+					{#if r.life != null}
+						· <span class="text-stone-500 dark:text-stone-400" title="Pertama diterima {fdate(r.terima!)} → jual terakhir {fdate(r.lastSale!)}">{num(r.life)} hr</span>
+					{/if}
 				</span>
 			</div>
 		</div>
@@ -1157,7 +1172,7 @@
 	</div>
 
 	<div class="mb-4 grid gap-4 xl:grid-cols-12">
-		<!-- produk terlaris / tidak terlaris: 10 di kartu, 50 di popup Detail -->
+		<!-- produk terlaris / tidak terlaris: maks. 50, 10 per halaman -->
 		<section class="card min-w-0 p-4 sm:p-5 xl:col-span-12">
 			<div class="mb-3 flex flex-wrap items-start justify-between gap-3">
 				<h2 class="font-medium">{prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}</h2>
@@ -1167,16 +1182,19 @@
 				</div>
 			</div>
 			<ol class="grid gap-x-10 gap-y-1 xl:grid-cols-2">
-				{#each prodList.slice(0, 10) as r, i (r.name)}
-					{@render prodRow(r, i)}
+				{#each prodList.slice(prodStart, prodStart + PROD_PAGE) as r, i (r.name)}
+					{@render prodRow(r, prodStart + i)}
 				{:else}
 					<li class="py-10 text-center text-sm text-stone-400">{prodTab === 'top' ? 'Belum ada penjualan pada filter ini' : produksiLoading ? 'Memuat stok…' : produksiError || 'Tidak ada model yang masih berstok'}</li>
 				{/each}
 			</ol>
-			{#if prodList.length > 10}
+			{#if prodList.length}
 				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
-					<p class="text-[11px] text-stone-400">{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · stok per {fdate(per.to)}</p>
-					<button type="button" class="btn btn-secondary btn-sm" onclick={() => (prodOpen = true)}>Detail · {num(prodList.length)} produk <ChevronRight class="size-3.5" /></button>
+					<p class="text-[11px] text-stone-400">
+						<span class="font-medium text-stone-500 tabular-nums">{num(prodStart + 1)}–{num(Math.min(prodStart + PROD_PAGE, prodList.length))} dari {num(prodList.length)}</span> ·
+						{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · stok per {fdate(per.to)} · hr = dari pertama terima barang s.d. jual terakhir
+					</p>
+					<Pager page={prodCurPage} count={prodPages} onpage={(p) => (prodPage = p)} />
 				</div>
 			{/if}
 		</section>
@@ -1201,22 +1219,6 @@
 </div>
 
 {#if data}
-	<Sheet bind:open={prodOpen} center size="lg" title="{num(prodList.length)} {prodTab === 'top' ? 'Produk Terlaris' : 'Produk Tidak Terlaris'}" subtitle="{periodText} · urut {prodSort === 'qty' ? 'qty' : 'nilai'}{filtered ? ' · mengikuti filter' : ''}">
-		<div class="sticky top-0 z-10 -mx-1 mb-2 flex flex-wrap gap-2 bg-white px-1 pb-2 dark:bg-stone-900">
-			{@render seg([{ key: 'top', label: 'Terlaris' }, { key: 'bottom', label: 'Tidak Terlaris' }], prodTab, (k) => (prodTab = k), 'Jenis daftar produk')}
-			{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
-		</div>
-		<ol class="space-y-0.5">
-			{#each prodList as r, i (r.name)}
-				{@render prodRow(r, i)}
-			{/each}
-		</ol>
-		{#snippet footer()}
-			<p class="text-[11px] text-stone-400">{prodTab === 'bottom' ? `Hanya model yang masih ada stoknya · ${num(unsoldCount)} dari ${num(stockedCount)} tidak terjual` : ''} · stok per {fdate(per.to)}</p>
-			<div class="flex-1"></div>
-			<button type="button" class="btn btn-secondary" onclick={() => (prodOpen = false)}>Tutup</button>
-		{/snippet}
-	</Sheet>
 	<Sheet bind:open={salesOpen} center size="lg" title={INSIGHT_TITLES[insightKind][salesTab]} subtitle={insightKind === 'sales' ? `${periodText} · vs ${per.prevLabel.toLowerCase()}${filtered ? ' · mengikuti filter' : ''}` : `Posisi ${fdate(per.to)} · penjualan ${periodText} · semua toko EQUALTREV`}>
 		{@render salesInsightsBody()}
 		{#snippet footer()}
