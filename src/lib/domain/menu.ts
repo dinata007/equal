@@ -5,31 +5,20 @@
 import {
 	ArrowLeftRight,
 	BadgePercent,
-	Banknote,
-	BookOpen,
 	BookText,
 	Boxes,
 	Building,
-	Calculator,
 	CalendarCheck,
 	ChartColumn,
 	ClipboardCheck,
 	ClipboardList,
-	Coins,
-	CreditCard,
-	FileMinus,
-	FilePlus,
-	FileText,
 	HandCoins,
 	KeyRound,
-	Landmark,
 	Lock,
-	MapPin,
 	Package,
 	PackageCheck,
 	PackageMinus,
 	ReceiptText,
-	Scale,
 	Settings,
 	ShoppingCart,
 	Store,
@@ -37,7 +26,6 @@ import {
 	Undo2,
 	UserCheck,
 	Users,
-	Wallet,
 	Warehouse
 } from '@lucide/svelte';
 import * as M from './defs/masters';
@@ -86,8 +74,7 @@ export const MENU: MenuNode[] = [
 				label: 'Master',
 				children: [
 					{ slug: 'toko', label: 'Toko', icon: Store, page: M.store },
-					{ slug: 'customer', label: 'Customer', icon: Users, page: M.customer },
-					{ slug: 'bank', label: 'Bank', icon: CreditCard, page: M.bank }
+					{ slug: 'customer', label: 'Customer', icon: Users, page: M.customer }
 				]
 			},
 			{
@@ -102,111 +89,12 @@ export const MENU: MenuNode[] = [
 			},
 			stockReports('products', 'TOKO', [
 				{ slug: 'penjualan', label: 'Penjualan', icon: ReceiptText, page: R('report-penjualan') },
-				{ slug: 'report-supplier', label: 'Report Supplier', icon: ChartColumn, page: R('report-supplier') }
+				{ slug: 'report-supplier', label: 'Supplier', icon: ChartColumn, page: R('report-supplier') }
 			]),
 			{
 				slug: 'utility',
 				label: 'Utility',
 				children: [closing('TOKO'), { slug: 'stok-opname', label: 'Stok Opname', icon: ClipboardCheck, page: T.stockOpname }]
-			}
-		]
-	},
-	{
-		slug: 'akunting',
-		label: 'Akunting',
-		icon: Calculator,
-		description: 'Piutang, hutang, kas bank & buku besar',
-		children: [
-			{
-				slug: 'master',
-				label: 'Master',
-				children: [
-					{ slug: 'coa', label: 'COA', icon: BookOpen, page: M.coa },
-					{ slug: 'site', label: 'Site', icon: MapPin, page: M.site },
-					{ slug: 'kas-bank', label: 'Kas Bank', icon: Landmark, page: M.cashBank }
-				]
-			},
-			{
-				slug: 'ar',
-				label: 'AR (Piutang)',
-				children: [
-					{
-						slug: 'transaksi',
-						label: 'Transaksi',
-						children: [
-							{ slug: 'faktur-tagihan', label: 'Faktur Tagihan', icon: FileText, page: T.arInvoice },
-							{ slug: 'nota-debit', label: 'Nota Debit', icon: FilePlus, page: T.arDebitNote },
-							{ slug: 'nota-kredit', label: 'Nota Kredit', icon: FileMinus, page: T.arCreditNote }
-						]
-					},
-					{
-						slug: 'report',
-						label: 'Report',
-						children: [
-							{ slug: 'mutasi-piutang', label: 'Mutasi Piutang', icon: ArrowLeftRight, page: R('mutasi-hutang-piutang', { kind: 'ar' }) },
-							{ slug: 'kartu-piutang', label: 'Kartu Piutang', icon: BookText, page: R('kartu-hutang-piutang', { kind: 'ar' }) }
-						]
-					}
-				]
-			},
-			{
-				slug: 'ap',
-				label: 'AP (Hutang)',
-				children: [
-					{
-						slug: 'transaksi',
-						label: 'Transaksi',
-						children: [
-							{ slug: 'nota-debit', label: 'Nota Debit', icon: FilePlus, page: T.apDebitNote },
-							{ slug: 'nota-kredit', label: 'Nota Kredit', icon: FileMinus, page: T.apCreditNote }
-						]
-					},
-					{
-						slug: 'report',
-						label: 'Report',
-						children: [
-							{ slug: 'mutasi-hutang', label: 'Mutasi Hutang', icon: ArrowLeftRight, page: R('mutasi-hutang-piutang', { kind: 'ap' }) },
-							{ slug: 'kartu-hutang', label: 'Kartu Hutang', icon: BookText, page: R('kartu-hutang-piutang', { kind: 'ap' }) }
-						]
-					}
-				]
-			},
-			{
-				slug: 'kas-bank',
-				label: 'Kas & Bank',
-				children: [
-					{
-						slug: 'transaksi',
-						label: 'Transaksi',
-						children: [
-							{ slug: 'penerimaan', label: 'Penerimaan Kas/Bank', icon: HandCoins, page: T.cashIn },
-							{ slug: 'pengeluaran', label: 'Pengeluaran Kas/Bank', icon: Banknote, page: T.cashOut }
-						]
-					},
-					{
-						slug: 'report',
-						label: 'Report',
-						children: [
-							{ slug: 'buku-bank', label: 'Buku Bank', icon: Landmark, page: R('buku-kas-bank', { type: 'Bank' }) },
-							{ slug: 'buku-kas', label: 'Buku Kas', icon: Wallet, page: R('buku-kas-bank', { type: 'Kas' }) }
-						]
-					}
-				]
-			},
-			{
-				slug: 'gl',
-				label: 'GL (Buku Besar)',
-				children: [
-					{
-						slug: 'transaksi',
-						label: 'Transaksi',
-						children: [
-							{ slug: 'jurnal', label: 'Jurnal', icon: BookOpen, page: T.journal },
-							{ slug: 'jurnal-adjustment', label: 'Jurnal Adjustment', icon: Scale, page: T.journalAdjustment }
-						]
-					},
-					{ slug: 'report', label: 'Report', children: [{ slug: 'jurnal', label: 'Jurnal', icon: Coins, page: R('jurnal') }] }
-				]
 			}
 		]
 	},

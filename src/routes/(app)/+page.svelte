@@ -34,7 +34,8 @@
 
 	const showSales = $derived(auth.canAny('/toko'));
 	const showStock = $derived(auth.canAny('/inventory'));
-	const showDebt = $derived(auth.canAny('/akunting/ar'));
+	// Rekap Hutang Customer: pemegang menu Penjualan toko (sama dengan cek di server rekap-hutang-customer.ts)
+	const showDebt = $derived(auth.can('/toko/transaksi/penjualan') || auth.can('/toko/report/penjualan'));
 
 	/* ---------------- filter (berlaku untuk semua angka penjualan di bawahnya) ---------------- */
 	let from = $state(monthStart(T));

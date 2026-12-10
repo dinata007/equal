@@ -22,7 +22,8 @@ export interface CustomerDebtSummary {
 }
 
 export async function rekapHutangCustomer(user: SessionUser, detail: boolean): Promise<CustomerDebtSummary> {
-	if (!user.admin && !user.menus.some((menu) => menu.startsWith('/akunting/ar/'))) {
+	// piutang berasal dari penjualan toko → boleh dilihat pemegang menu Penjualan toko (transaksi atau report)
+	if (!user.admin && !user.menus.some((menu) => menu === '/toko/transaksi/penjualan' || menu === '/toko/report/penjualan')) {
 		throw new AuthError('Anda tidak punya akses ke data piutang customer', 403);
 	}
 
