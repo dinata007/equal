@@ -17,6 +17,7 @@
 	import Absensi from '#lib/pages/laporan/Absensi.svelte';
 	import ReportSupplier from '#lib/pages/laporan/ReportSupplier.svelte';
 	import ReportPenjualan from '#lib/pages/laporan/ReportPenjualan.svelte';
+	import ReportCustomer from '#lib/pages/laporan/ReportCustomer.svelte';
 	import ClosingStok from '#lib/pages/utilitas/ClosingStok.svelte';
 	import Pengguna from '#lib/pages/pengguna/Pengguna.svelte';
 	import Pegawai from '#lib/pages/pegawai/Pegawai.svelte';
@@ -34,6 +35,7 @@
 		absensi: Absensi,
 		'report-supplier': ReportSupplier,
 		'report-penjualan': ReportPenjualan,
+		'report-customer': ReportCustomer,
 		'closing-stok': ClosingStok,
 		pengguna: Pengguna,
 		pegawai: Pegawai,

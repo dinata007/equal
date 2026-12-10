@@ -239,7 +239,7 @@ export interface TxDef {
  * Halaman laporan & halaman khusus yang dipanggil menu. Kunci = nama file di pages/ (kebab-case);
  * pemetaannya di routes/(app)/[...path]/+page.svelte — bertipe, jadi salah ketik ketahuan saat `npm run check`.
  */
-export type ReportPage = 'mutasi-stok' | 'kartu-stok' | 'mutasi-hutang-piutang' | 'kartu-hutang-piutang' | 'buku-kas-bank' | 'jurnal' | 'absensi' | 'report-supplier' | 'report-penjualan';
+export type ReportPage = 'mutasi-stok' | 'kartu-stok' | 'mutasi-hutang-piutang' | 'kartu-hutang-piutang' | 'buku-kas-bank' | 'jurnal' | 'absensi' | 'report-supplier' | 'report-penjualan' | 'report-customer';
 export type CustomPage = 'atribut' | 'pegawai' | 'pengguna' | 'closing-stok';
 
 export interface ReportDef {

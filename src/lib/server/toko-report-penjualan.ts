@@ -9,11 +9,12 @@ import { senja } from './senja.ts';
 import { SALES_YEARS_SQL, tokoReportParams } from './toko-report-supplier.ts';
 
 export const REPORT_PENJUALAN_PATH = '/toko/report/penjualan';
+export const REPORT_CUSTOMER_PATH = '/toko/report/customer';
 
 /**
  * Pivot dalam bentuk ringkas (puluhan ribu baris setahun → kirim indeks, bukan teks berulang):
  * designs[i] = [kategori, department, nama design, supplier], customers[i] = nama customer, spgs[i] = SPG/sales customer itu
- * (M_CUSTOMER.nik → M_PEGAWAI.nama; 'Tanpa sales' bila kosong),
+ * (M_CUSTOMER.nik → M_PEGAWAI.nama; 'Tanpa sales' bila kosong), kotas[i] / provs[i] = kota / propinsi customer itu,
  * facts = deret datar [indeks design, indeks customer, bulan 1–12, qty, nilai jual Rp, nilai terima Rp, …] (FACT_SIZE = 6 angka per baris);
  * nilai jual = qty × harga − diskon per baris (sama dengan penjualan di Dashboard);
  * nilai terima = qty × harga terima toko (T_TOKO2.harga_beli di baris JUAL = harga di nota TERIMA toko = M_PRODUK.hjual)
@@ -29,6 +30,11 @@ export interface PivotReport {
 	customers: string[];
 	/** SPG/sales per customer (indeks sama dengan customers) */
 	spgs: string[];
+	/** kota & propinsi per customer (indeks sama dengan customers) */
+	kotas: string[];
+	provs: string[];
+	/** tanggal pembelian pertama customer (YYYY-MM-DD, sepanjang waktu s.d. akhir tahun, toko sama) — untuk customer baru per bulan */
+	firstBuys: (string | null)[];
 	facts: number[];
 	/** tanggal hari ini bila `year` = tahun berjalan (data tahun ini s.d. tanggal ini); null untuk tahun yang sudah lewat */
 	asOf: string | null;
@@ -100,21 +106,36 @@ export async function tokoPivotPenjualan(
 		INTO #d
 		FROM (SELECT DISTINCT kat, dept, design, supplier FROM #p) x;
 
+		-- pembelian pertama per customer (sepanjang waktu s.d. akhir tahun, toko sama) → customer baru per bulan
+		SELECT a.site_id, ISNULL(a.cust_id, '') AS cust_id, MIN(a.tgl) AS first_buy INTO #f
+		FROM dbo.T_TOKO1 a
+		WHERE a.tgl < @to
+		  AND a.tipe_trans = 'JUAL'
+		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
+		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
+		GROUP BY a.site_id, ISNULL(a.cust_id, '');
+
 		SELECT ROW_NUMBER() OVER (ORDER BY u.site_id, u.cust_id) - 1 AS ci, u.site_id, u.cust_id,
+		       CONVERT(char(10), f.first_buy, 23) AS first_buy,
 		       COALESCE(NULLIF(RTRIM(t.nama), ''), NULLIF(RTRIM(c.nama), ''), NULLIF(RTRIM(u.cust_id), ''), '(tanpa customer)') AS name,
 		       -- SPG/sales = pegawai yang NIK-nya tercatat di master customer
-		       COALESCE(NULLIF(RTRIM(g.nama), ''), NULLIF(RTRIM(c.nik), ''), 'Tanpa sales') AS spg
+		       COALESCE(NULLIF(RTRIM(g.nama), ''), NULLIF(RTRIM(c.nik), ''), 'Tanpa sales') AS spg,
+		       -- kota & propinsi (M_CUSTOMER.wilayah); customer berupa toko: kota dari M_TOKO
+		       COALESCE(NULLIF(RTRIM(t.kota), ''), NULLIF(RTRIM(c.kota), ''), 'Tanpa kota') AS kota,
+		       COALESCE(NULLIF(RTRIM(c.wilayah), ''), 'Tanpa propinsi') AS prov
 		INTO #c
 		FROM (SELECT DISTINCT site_id, cust_id FROM #l) u
-		OUTER APPLY (SELECT TOP (1) nama FROM dbo.M_TOKO WHERE site_id = u.site_id AND toko_id = u.cust_id) t
-		OUTER APPLY (SELECT TOP (1) nama, nik FROM dbo.M_CUSTOMER WHERE site_id = u.site_id AND cust_id = u.cust_id) c
+		LEFT JOIN #f f ON f.site_id = u.site_id AND f.cust_id = u.cust_id
+		OUTER APPLY (SELECT TOP (1) nama, kota FROM dbo.M_TOKO WHERE site_id = u.site_id AND toko_id = u.cust_id) t
+		OUTER APPLY (SELECT TOP (1) nama, nik, kota, wilayah FROM dbo.M_CUSTOMER WHERE site_id = u.site_id AND cust_id = u.cust_id) c
 		OUTER APPLY (SELECT TOP (1) nama FROM dbo.M_PEGAWAI WHERE NULLIF(RTRIM(c.nik), '') IS NOT NULL AND RTRIM(nik) = RTRIM(c.nik)) g;
 
 		-- hasil dikemas jadi teks (field dipisah CHAR(31), baris CHAR(30)) agar ringan dikirim;
 		-- compat level 100 belum mendukung WITHIN GROUP → urutan bebas, indeks ikut dikirim
 		SELECT
 			(SELECT STRING_AGG(CAST(CONCAT(di, CHAR(31), kat, CHAR(31), dept, CHAR(31), design, CHAR(31), supplier) AS nvarchar(max)), CHAR(30)) FROM #d) AS designs,
-			(SELECT STRING_AGG(CAST(CONCAT(ci, CHAR(31), name, CHAR(31), spg) AS nvarchar(max)), CHAR(30)) FROM #c) AS customers,
+			(SELECT STRING_AGG(CAST(CONCAT(ci, CHAR(31), name, CHAR(31), spg, CHAR(31), kota, CHAR(31), prov, CHAR(31), first_buy) AS nvarchar(max)), CHAR(30)) FROM #c) AS customers,
 			-- produk di luar cakupan brand tidak ada di #p → tidak ikut
 			(SELECT STRING_AGG(CAST(CONCAT(di, ',', ci, ',', m, ',', CAST(qty AS int), ',', CAST(ROUND(amt, 0) AS bigint), ',', CAST(ROUND(cost, 0) AS bigint)) AS varchar(max)), ',') FROM (
 				SELECT d.di, c.ci, l.m, SUM(l.qty) AS qty, SUM(l.amt) AS amt, SUM(l.cost) AS cost
@@ -125,7 +146,7 @@ export async function tokoPivotPenjualan(
 				GROUP BY d.di, c.ci, l.m
 				HAVING SUM(l.qty) <> 0 OR SUM(l.amt) <> 0
 			) x) AS facts;
-		DROP TABLE #l; DROP TABLE #sp; DROP TABLE #p; DROP TABLE #d; DROP TABLE #c;
+		DROP TABLE #l; DROP TABLE #sp; DROP TABLE #p; DROP TABLE #d; DROP TABLE #c; DROP TABLE #f;
 
 		-- pembanding tahun lalu per kategori & bulan, setahun penuh: aturan nota, toko, brand & nama kategori sama dengan di atas
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) AS kat, MONTH(a.tgl) AS m,
@@ -148,20 +169,31 @@ export async function tokoPivotPenjualan(
 	// di = 0…n-1 (ROW_NUMBER) → posisi array = indeks design
 	const designs: PivotReport['designs'] = [];
 	for (const f of records(packed.designs)) designs[Number(f[0])] = [text(f[1]), text(f[2]), text(f[3]), text(f[4])];
-	// nama customer yang sama (mis. beda site) & SPG sama digabung jadi satu
+	// nama customer yang sama (mis. beda site) dengan SPG, kota & propinsi sama digabung jadi satu
 	const customers: string[] = [];
 	const spgs: string[] = [];
+	const kotas: string[] = [];
+	const provs: string[] = [];
+	const firstBuys: (string | null)[] = [];
 	const nameIndex = new Map<string, number>();
 	const customerIndex: number[] = [];
-	for (const [ci, rawName, rawSpg] of records(packed.customers)) {
+	for (const [ci, rawName, rawSpg, rawKota, rawProv, rawFirst] of records(packed.customers)) {
 		const name = text(rawName);
 		const spg = String(rawSpg ?? '').trim() || 'Tanpa sales';
-		const key = `${name}|${spg}`;
+		const kota = String(rawKota ?? '').trim() || 'Tanpa kota';
+		const prov = String(rawProv ?? '').trim() || 'Tanpa propinsi';
+		const key = `${name}|${spg}|${kota}|${prov}`;
 		let i = nameIndex.get(key);
 		if (i === undefined) {
 			nameIndex.set(key, (i = customers.push(name) - 1));
 			spgs.push(spg);
+			kotas.push(kota);
+			provs.push(prov);
+			firstBuys.push(null);
 		}
+		// customer gabungan: pembelian pertama paling awal
+		const first = /^\d{4}-\d{2}-\d{2}/.test(rawFirst ?? '') ? rawFirst!.slice(0, 10) : null;
+		if (first && (!firstBuys[i] || first < firstBuys[i]!)) firstBuys[i] = first;
 		customerIndex[Number(ci)] = i;
 	}
 	const facts = packed.facts ? packed.facts.split(',').map(Number) : [];
@@ -171,5 +203,5 @@ export async function tokoPivotPenjualan(
 		year: y - 1,
 		rows: (prevRows ?? []).map((r) => [text(r.kat), Number(r.m), Math.round(+r.qty || 0), Math.round(+r.amt || 0)] as [string, number, number, number]).filter((r) => r[1] >= 1 && r[1] <= 12)
 	};
-	return { year: y, years, designs, customers, spgs, facts, asOf, prev };
+	return { year: y, years, designs, customers, spgs, kotas, provs, firstBuys, facts, asOf, prev };
 }
