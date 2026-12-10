@@ -883,6 +883,8 @@
 
 <!-- satu baris daftar produk terlaris / tidak terlaris -->
 {#snippet prodRow(r: ProdRow, i: number)}
+	<!-- umur = hari sejak pertama diterima di toko s.d. hari ini (beda dengan r.life: s.d. jual terakhir) -->
+	{@const age = r.terima && r.terima <= T ? days(r.terima, T) - 1 : null}
 	<li class="flex items-center gap-3 rounded-xl px-1 py-1.5">
 		<span class="grid size-7 shrink-0 place-items-center rounded-lg text-xs font-semibold tabular-nums {i === 0 ? (prodTab === 'top' ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-rose-600 text-white dark:bg-rose-500') : 'bg-stone-100 text-stone-500 dark:bg-stone-800'}">{i + 1}</span>
 		{#if canFoto}
@@ -898,7 +900,7 @@
 			<div class="flex items-baseline justify-between gap-3">
 				<span class="flex min-w-0 items-baseline gap-1.5">
 					<span class="truncate text-sm font-medium">{r.name}</span>
-					{#if r.age != null}<span class="shrink-0 rounded bg-stone-100 px-1 text-[10px] text-stone-500 tabular-nums dark:bg-stone-800 dark:text-stone-400" title="Umur: diterima pertama di toko {fdate(r.received)}">umur {num(r.age)} hr</span>{/if}
+					{#if age != null}<span class="shrink-0 rounded bg-stone-100 px-1 text-[10px] text-stone-500 tabular-nums dark:bg-stone-800 dark:text-stone-400" title="Umur: diterima pertama di toko {fdate(r.terima!)}">umur {num(age)} hr</span>{/if}
 				</span>
 				<span class="shrink-0 text-sm font-medium tabular-nums">
 					{#if prodTab === 'bottom' && r.qty <= 0}<span class="text-rose-600 dark:text-rose-400">Tidak terjual</span>{:else}{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}{/if}
