@@ -58,19 +58,23 @@ export async function tokoPivotPenjualan(
 	req.input('pfrom', sql.Date, `${y - 1}-01-01`);
 	const brand = brandWhere(req, 'p.brand_id', false, brandScope(user));
 	// tahap: baris jual dirangkum dulu (#l), nama atribut dicari sekali per produk (#p), design unik (#d) & customer (#c)
+	// nota tahun lalu s.d. tahun ini disaring sekali ke #n (filter toko berupa subquery LIKE membuat join langsung lebih lambat)
 	const result = await req.query(`
 		SET NOCOUNT ON;
+		SELECT a.site_id, a.bukti, a.tgl, a.cust_id INTO #n FROM dbo.T_TOKO1 a
+		WHERE a.tgl >= @pfrom AND a.tgl < @to
+		  AND a.tipe_trans = 'JUAL'
+		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
+		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
+		  AND a.toko_id IN ${EQUAL_TOKO_IDS};
+
 		SELECT a.site_id, ISNULL(a.cust_id, '') AS cust_id, MONTH(a.tgl) AS m, l.produk_id, SUM(ISNULL(l.qty, 0)) AS qty,
 		       SUM((ISNULL(l.qty, 0) * ISNULL(l.harga, 0)) - ISNULL(l.disc_rp, 0)) AS amt,
 		       SUM(ISNULL(l.qty, 0) * ISNULL(l.harga_beli, 0)) AS cost
 		INTO #l
-		FROM dbo.T_TOKO1 a
+		FROM #n a
 		JOIN dbo.T_TOKO2 l ON l.site_id = a.site_id AND l.bukti = a.bukti
-		WHERE a.tgl >= @from AND a.tgl < @to
-		  AND a.tipe_trans = 'JUAL'
-		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
-		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
-		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
+		WHERE a.tgl >= @from
 		GROUP BY a.site_id, ISNULL(a.cust_id, ''), MONTH(a.tgl), l.produk_id
 		HAVING SUM(ISNULL(l.qty, 0)) <> 0 OR SUM((ISNULL(l.qty, 0) * ISNULL(l.harga, 0)) - ISNULL(l.disc_rp, 0)) <> 0;
 
@@ -126,17 +130,14 @@ export async function tokoPivotPenjualan(
 		-- pembanding tahun lalu per kategori & bulan, setahun penuh: aturan nota, toko, brand & nama kategori sama dengan di atas
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) AS kat, MONTH(a.tgl) AS m,
 		       SUM(ISNULL(l.qty, 0)) AS qty, SUM((ISNULL(l.qty, 0) * ISNULL(l.harga, 0)) - ISNULL(l.disc_rp, 0)) AS amt
-		FROM dbo.T_TOKO1 a
+		FROM #n a
 		JOIN dbo.T_TOKO2 l ON l.site_id = a.site_id AND l.bukti = a.bukti
 		JOIN dbo.M_PRODUK p ON p.produk_id = l.produk_id
 		LEFT JOIN dbo.M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
-		WHERE a.tgl >= @pfrom AND a.tgl < @from
-		  AND a.tipe_trans = 'JUAL'
-		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
-		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
-		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
+		WHERE a.tgl < @from
 		  AND ${brand}
 		GROUP BY COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-'), MONTH(a.tgl);
+		DROP TABLE #n;
 
 		${SALES_YEARS_SQL};`);
 	const [packedRows, prevRows, yearRows] = result.recordsets as unknown as [Record<string, string | null>[], Record<string, any>[], Record<string, any>[]];
