@@ -3,7 +3,7 @@
 	import { ChevronDown } from '@lucide/svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
-	import { pctChange, stats, type Sales } from './penjualan.ts';
+	import { payLabel, pctChange, stats, type Sales } from './penjualan.ts';
 	import { date as fdate, money, num, short } from '#lib/util/format.ts';
 
 	let {
@@ -65,7 +65,7 @@
 		return [...m].map(([name, r]) => ({ name, ...r })).sort((a, b) => b[measure] - a[measure]).slice(0, 5);
 	}
 
-	const subtitle = $derived(`${fdate(per.from)} – ${fdate(per.to)} · ${channel ? channelName : 'Semua customer'}${payment ? ` · ${payment.trim() || '(kosong)'}` : ''}`);
+	const subtitle = $derived(`${fdate(per.from)} – ${fdate(per.to)} · ${channel ? channelName : 'Semua customer'}${payment ? ` · ${payLabel(payment)}` : ''}`);
 </script>
 
 <Sheet bind:open title="Total Penjualan per Kategori" {subtitle} size="lg" onclose={() => (openCat = '')}>
