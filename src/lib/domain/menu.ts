@@ -15,6 +15,7 @@ import {
 	HandCoins,
 	KeyRound,
 	Lock,
+	MapPin,
 	Package,
 	PackageCheck,
 	PackageMinus,
@@ -89,7 +90,8 @@ export const MENU: MenuNode[] = [
 			},
 			stockReports('products', 'TOKO', [
 				{ slug: 'penjualan', label: 'Penjualan', icon: ReceiptText, page: R('report-penjualan') },
-				{ slug: 'report-supplier', label: 'Supplier', icon: ChartColumn, page: R('report-supplier') }
+				{ slug: 'report-supplier', label: 'Supplier', icon: ChartColumn, page: R('report-supplier') },
+				{ slug: 'customer', label: 'Customer', icon: MapPin, page: R('report-customer') }
 			]),
 			{
 				slug: 'utility',

@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type PivotDim = 'kat' | 'dept' | 'design' | 'supplier' | 'customer' | 'spg';
+	export type PivotDim = 'kat' | 'dept' | 'design' | 'supplier' | 'customer' | 'kota' | 'prov' | 'spg';
 	/** isi pivot: qty (pcs), nilai jual (Rp), laba kotor (nilai jual − nilai terima toko), harga jual rata-rata per pcs (nilai jual ÷ qty) */
 	export type PivotMeasure = 'qty' | 'amt' | 'laba' | 'avg';
 </script>
@@ -23,9 +23,11 @@
 		year,
 		location,
 		id,
-		dims: allowed = ['kat', 'dept', 'design', 'supplier', 'customer', 'spg'],
+		dims: allowed = ['kat', 'dept', 'design', 'supplier', 'customer', 'kota', 'prov', 'spg'],
 		initial = ['kat'],
 		measures = ['qty'],
+		heading,
+		pageSize,
 		maxHeight
 	}: {
 		data: PivotReport | null;
@@ -41,11 +43,15 @@
 		initial?: PivotDim[];
 		/** isi yang bisa dipilih (yang pertama aktif saat dibuka); satu saja = tanpa tombol Isi */
 		measures?: PivotMeasure[];
+		/** judul kartu; default "Pivot <isi>" */
+		heading?: string;
+		/** isi: tampil per halaman (N baris) dengan nomor halaman di bawah */
+		pageSize?: number;
 		maxHeight?: string;
 	} = $props();
 
 	const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-	const LABELS: Record<PivotDim, string> = { kat: 'Kategori', dept: 'Department', design: 'Nama Design', supplier: 'Supplier', customer: 'Customer', spg: 'SPG / Sales' };
+	const LABELS: Record<PivotDim, string> = { kat: 'Kategori', dept: 'Department', design: 'Nama Design', supplier: 'Supplier', customer: 'Customer', kota: 'Kota', prov: 'Propinsi', spg: 'SPG / Sales' };
 	const MEASURES: Record<PivotMeasure, { label: string; title: string }> = {
 		qty: { label: 'Qty', title: 'Qty Penjualan' },
 		amt: { label: 'Rp', title: 'Nilai Penjualan (Rp)' },
@@ -54,10 +60,10 @@
 	};
 	/** jumlah angka per baris facts = FACT_SIZE di toko-report-penjualan.ts: [design, customer, bulan, qty, nilai jual, nilai terima] */
 	const STRIDE = 6;
-	type Row = { id: string; kat: string; dept: string; design: string; supplier: string; customer: string; spg: string; months: number[]; total: number; qty: number; jual: number; terima: number; qtyM: number[]; jualM: number[] };
+	type Row = { id: string; kat: string; dept: string; design: string; supplier: string; customer: string; kota: string; prov: string; spg: string; months: number[]; total: number; qty: number; jual: number; terima: number; qtyM: number[]; jualM: number[] };
 
 	// svelte-ignore state_referenced_locally
-	let active = $state<Record<PivotDim, boolean>>({ kat: false, dept: false, design: false, supplier: false, customer: false, spg: false, ...Object.fromEntries(initial.map((k) => [k, true])) });
+	let active = $state<Record<PivotDim, boolean>>({ kat: false, dept: false, design: false, supplier: false, customer: false, kota: false, prov: false, spg: false, ...Object.fromEntries(initial.map((k) => [k, true])) });
 	let query = $state('');
 	// svelte-ignore state_referenced_locally
 	let measure = $state<PivotMeasure>(measures[0] ?? 'qty');
@@ -79,17 +85,19 @@
 	/** rangkum fakta (design × customer × bulan) menurut kolom baris yang aktif */
 	const rows = $derived.by<Row[]>(() => {
 		if (!data) return [];
-		const { designs, customers, spgs, facts } = data;
+		const { designs, customers, spgs, kotas, provs, facts } = data;
 		const use = Object.fromEntries(allowed.map((k) => [k, active[k]])) as Partial<Record<PivotDim, boolean>>;
 		const groups = new Map<string, Row>();
 		for (let i = 0; i < facts.length; i += STRIDE) {
 			const [kat, dept, design, supplier] = designs[facts[i]] ?? ['-', '-', '-', '-'];
 			const customer = customers[facts[i + 1]] ?? '-';
 			const spg = spgs?.[facts[i + 1]] ?? 'Tanpa sales';
-			const key = `${use.kat ? kat : ''}\x1f${use.dept ? dept : ''}\x1f${use.design ? design : ''}\x1f${use.supplier ? supplier : ''}\x1f${use.customer ? customer : ''}\x1f${use.spg ? spg : ''}`;
+			const kota = kotas?.[facts[i + 1]] ?? 'Tanpa kota';
+			const prov = provs?.[facts[i + 1]] ?? 'Tanpa propinsi';
+			const key = `${use.kat ? kat : ''}\x1f${use.dept ? dept : ''}\x1f${use.design ? design : ''}\x1f${use.supplier ? supplier : ''}\x1f${use.customer ? customer : ''}\x1f${use.kota ? kota : ''}\x1f${use.prov ? prov : ''}\x1f${use.spg ? spg : ''}`;
 			let row = groups.get(key);
 			if (!row) {
-				row = { id: key, kat: use.kat ? kat : '', dept: use.dept ? dept : '', design: use.design ? design : '', supplier: use.supplier ? supplier : '', customer: use.customer ? customer : '', spg: use.spg ? spg : '', months: Array(12).fill(0), total: 0, qty: 0, jual: 0, terima: 0, qtyM: Array(12).fill(0), jualM: Array(12).fill(0) };
+				row = { id: key, kat: use.kat ? kat : '', dept: use.dept ? dept : '', design: use.design ? design : '', supplier: use.supplier ? supplier : '', customer: use.customer ? customer : '', kota: use.kota ? kota : '', prov: use.prov ? prov : '', spg: use.spg ? spg : '', months: Array(12).fill(0), total: 0, qty: 0, jual: 0, terima: 0, qtyM: Array(12).fill(0), jualM: Array(12).fill(0) };
 				groups.set(key, row);
 			}
 			const m = facts[i + 2] - 1;
@@ -113,7 +121,7 @@
 			}
 		for (const [key, row] of groups) if (!row.total && row.months.every((v) => !v) && !row.jual) groups.delete(key);
 		// terbanyak dulu; total sama → urut nama
-		return [...groups.values()].sort((a, b) => b.total - a.total || a.kat.localeCompare(b.kat) || a.dept.localeCompare(b.dept) || a.design.localeCompare(b.design) || a.supplier.localeCompare(b.supplier) || a.customer.localeCompare(b.customer) || a.spg.localeCompare(b.spg));
+		return [...groups.values()].sort((a, b) => b.total - a.total || a.kat.localeCompare(b.kat) || a.dept.localeCompare(b.dept) || a.design.localeCompare(b.design) || a.supplier.localeCompare(b.supplier) || a.customer.localeCompare(b.customer) || a.kota.localeCompare(b.kota) || a.prov.localeCompare(b.prov) || a.spg.localeCompare(b.spg));
 	});
 	const grandTotal = $derived(rows.reduce((s, r) => s + r.total, 0));
 	const grandJual = $derived(rows.reduce((s, r) => s + r.jual, 0));
@@ -164,7 +172,7 @@
 <section class="card overflow-clip">
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
-			<h2 class="font-semibold">Pivot {title}{options.length === 1 ? ` per ${options[0].label}` : ''}</h2>
+			<h2 class="font-semibold">{heading ?? `Pivot ${title}${options.length === 1 ? ` per ${options[0].label}` : ''}`}</h2>
 			<p class="text-xs text-stone-500">
 				{location} · Tahun {year} · {num(rows.length)} baris ·
 				{#if isQty}{num(grandTotal)} pcs{:else if isAvg}rata-rata setahun {money(avgOf(grandJual, grandQty))} / pcs{:else if isLaba}{money(grandTotal)} · margin {fmtPct(pct(grandTotal, grandJual)) || '—'}{:else}{money(grandTotal)}{/if}
@@ -211,6 +219,7 @@
 				empty="Tidak ada penjualan pada tahun {year}"
 				rowClass={isLaba ? (r) => (r.total < 0 ? 'text-rose-600 dark:text-rose-400' : '') : undefined}
 				{maxHeight}
+				{pageSize}
 			/>
 		{/key}
 	{/if}
