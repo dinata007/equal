@@ -28,6 +28,7 @@ import {
 	Package,
 	PackageCheck,
 	PackageMinus,
+	ReceiptText,
 	Scale,
 	Settings,
 	ShoppingCart,
@@ -46,12 +47,13 @@ import type { CustomPage, MenuNode, PageDef, ReportPage, TxDef } from './types';
 const R = (component: ReportPage, props?: Record<string, any>): PageDef => ({ kind: 'report', component, props });
 const C = (component: CustomPage, props?: Record<string, any>): PageDef => ({ kind: 'custom', component, props });
 
-const stockReports = (itemTable: string, scope: string): MenuNode => ({
+const stockReports = (itemTable: string, scope: string, extra: MenuNode[] = []): MenuNode => ({
 	slug: 'report',
 	label: 'Report',
 	children: [
 		{ slug: 'mutasi-stok', label: 'Mutasi Stok', icon: ArrowLeftRight, page: R('mutasi-stok', { itemTable, scope }) },
-		{ slug: 'kartu-stok', label: 'Kartu Stok', icon: BookText, page: R('kartu-stok', { itemTable, scope }) }
+		{ slug: 'kartu-stok', label: 'Kartu Stok', icon: BookText, page: R('kartu-stok', { itemTable, scope }) },
+		...extra
 	]
 });
 const closing = (scope: string): MenuNode => ({ slug: 'closing-stok', label: 'Closing Stok', icon: Lock, page: C('closing-stok', { scope }) });
@@ -98,7 +100,10 @@ export const MENU: MenuNode[] = [
 					{ slug: 'retur-penjualan', label: 'Retur Penjualan', icon: Undo2, page: T.storeSaleReturn }
 				]
 			},
-			stockReports('products', 'TOKO'),
+			stockReports('products', 'TOKO', [
+				{ slug: 'penjualan', label: 'Penjualan', icon: ReceiptText, page: R('report-penjualan') },
+				{ slug: 'report-supplier', label: 'Report Supplier', icon: ChartColumn, page: R('report-supplier') }
+			]),
 			{
 				slug: 'utility',
 				label: 'Utility',
