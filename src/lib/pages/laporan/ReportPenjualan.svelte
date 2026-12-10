@@ -4,11 +4,15 @@
 	 * Supplier / Customer / SPG, pivot laba kotor per Kategori, harga jual rata-rata per pcs per Kategori,
 	 * perbandingan qty & Rp per kategori vs tahun lalu, penjualan per SPG/sales per kategori,
 	 * pembayaran customer per hari / per bulan, dan fast moving per design per 2 minggu.
+	 * Paling bawah: Analisa Otomatis (analisa, permasalahan, solusi, catatan) dari semua data di atas.
+	 * Data diambil sekali di halaman ini lalu dibagikan ke kartu-kartunya.
 	 */
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { api } from '#lib/util/api.ts';
 	import type { Leaf } from '#lib/domain/menu.ts';
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
+	import type { PaymentReport } from '#lib/server/toko-report-pembayaran.ts';
+	import type { FastMovingReport } from '#lib/server/toko-report-fastmoving.ts';
 	import Select from '#lib/components/ui/Select.svelte';
 	import { lookups } from '#lib/state/lookups.svelte.ts';
 	import ReportShell from './ReportShell.svelte';
@@ -16,6 +20,7 @@
 	import PerbandinganTahunLalu from './PerbandinganTahunLalu.svelte';
 	import LaporanPembayaran from './LaporanPembayaran.svelte';
 	import FastMoving from './FastMoving.svelte';
+	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
 
 	let { leaf }: { leaf: Leaf } = $props();
 
@@ -51,6 +56,34 @@
 		};
 	});
 
+	/** muat satu mode API report-penjualan (pembayaran / fast moving) mengikuti tahun & toko; hasil dibagikan ke kartu */
+	function loader<T>(mode: string, failText: string) {
+		const s = $state<{ data: T | null; loading: boolean; error: string }>({ data: null, loading: false, error: '' });
+		let no = 0;
+		$effect(() => {
+			const params = new URLSearchParams({ mode, year: String(year), store: storeId });
+			const current = ++no;
+			s.loading = true;
+			s.error = '';
+			api<T>(`/api/toko/report-penjualan?${params}`)
+				.then((result) => {
+					if (current === no) s.data = result;
+				})
+				.catch((e: unknown) => {
+					if (current === no) s.error = e instanceof Error ? e.message : failText;
+				})
+				.finally(() => {
+					if (current === no) s.loading = false;
+				});
+			return () => {
+				no++;
+			};
+		});
+		return s;
+	}
+	const pay = loader<PaymentReport>('pembayaran', 'Laporan pembayaran gagal dimuat');
+	const fast = loader<FastMovingReport>('fastmoving', 'Laporan fast moving gagal dimuat');
+
 	const years = $derived([...new Set([thisYear, year, ...(data?.years ?? [])])].sort((a, b) => b - a));
 </script>
 
@@ -80,10 +113,14 @@
 	</div>
 
 	<div class="mt-6">
-		<LaporanPembayaran {year} {storeId} {location} />
+		<LaporanPembayaran data={pay.data} loading={pay.loading} error={pay.error} {year} {location} />
 	</div>
 
 	<div class="mt-6">
-		<FastMoving {year} {storeId} {location} />
+		<FastMoving data={fast.data} loading={fast.loading} error={fast.error} {year} {location} />
+	</div>
+
+	<div class="mt-6">
+		<AnalisaOtomatis scope="penjualan" pivot={data} pay={pay.data} fast={fast.data} loading={loading || pay.loading || fast.loading} {location} />
 	</div>
 </ReportShell>

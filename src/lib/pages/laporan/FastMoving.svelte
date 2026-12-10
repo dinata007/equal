@@ -3,45 +3,20 @@
 	 * Laporan fast moving: qty (atau Rp) per design per periode 2 minggu, periode ke samping, urut paling laku setahun.
 	 * 10 baris per halaman. Data dari toko-report-fastmoving.ts.
 	 */
-	import { api } from '#lib/util/api.ts';
 	import { money, num, short } from '#lib/util/format.ts';
 	import type { FastMovingReport } from '#lib/server/toko-report-fastmoving.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
 
-	let { year, storeId, location }: { year: number; storeId: string; location: string } = $props();
+	let { data, loading, error, year, location }: { data: FastMovingReport | null; loading: boolean; error: string; year: number; location: string } = $props();
 
 	const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 	/** = FAST_PERIODS di toko-report-fastmoving.ts */
 	const PERIODS = 26;
 	const DAY = 864e5;
 
-	let data = $state<FastMovingReport | null>(null);
-	let loading = $state(false);
-	let error = $state('');
-	let requestNo = 0;
 	let measure = $state<'qty' | 'amt'>('qty');
 	let query = $state('');
-
-	$effect(() => {
-		const params = new URLSearchParams({ mode: 'fastmoving', year: String(year), store: storeId });
-		const current = ++requestNo;
-		loading = true;
-		error = '';
-		api<FastMovingReport>(`/api/toko/report-penjualan?${params}`)
-			.then((result) => {
-				if (current === requestNo) data = result;
-			})
-			.catch((e: unknown) => {
-				if (current === requestNo) error = e instanceof Error ? e.message : 'Laporan fast moving gagal dimuat';
-			})
-			.finally(() => {
-				if (current === requestNo) loading = false;
-			});
-		return () => {
-			requestNo++;
-		};
-	});
 
 	/** periode p: 14 hari mulai 1 Jan + 14p; periode terakhir s.d. 31 Des */
 	const start = $derived(Date.UTC(data?.year ?? year, 0, 1));

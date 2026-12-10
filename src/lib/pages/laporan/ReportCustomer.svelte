@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Report Customer (Toko): kartu ringkasan & tabel jumlah customer per bulan (setahun, rata-rata per bulan, bulan terbanyak),
-	 * analisa penjualan per Customer / Kota / Propinsi (10 per halaman), Januari–Desember, isi Qty atau Rp; grafik pertumbuhan customer per bulan.
+	 * analisa penjualan per Customer / Kota / Propinsi (10 per halaman), Januari–Desember, isi Qty atau Rp; grafik pertumbuhan customer per bulan; paling bawah analisa otomatis (analisa, permasalahan, solusi, catatan).
 	 */
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { api } from '#lib/util/api.ts';
@@ -16,6 +16,7 @@
 	import ReportShell from './ReportShell.svelte';
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
 	import PertumbuhanCustomer from './PertumbuhanCustomer.svelte';
+	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
 
 	let { leaf }: { leaf: Leaf } = $props();
 
@@ -140,5 +141,9 @@
 
 	<div class="mt-6">
 		<PertumbuhanCustomer {data} {loading} {error} {location} />
+	</div>
+
+	<div class="mt-6">
+		<AnalisaOtomatis scope="customer" pivot={data} {jumlah} loading={loading || jumlahLoading} {location} />
 	</div>
 </ReportShell>
