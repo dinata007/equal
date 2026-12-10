@@ -29,7 +29,7 @@
 
 	const url = '/api/master/produk';
 
-	/* ---------------- daftar model brand Equal (cakupan brand pengguna tetap disaring server) ---------------- */
+	/* ---------------- daftar model brand Equaltrev (cakupan brand pengguna tetap disaring server) ---------------- */
 	/** hanya brand EQUALTREV (M_PRODUK_BRAND 'A') yang ditampilkan */
 	const BRAND = 'A';
 	const brands = $derived(lookups.options('brand'));
@@ -155,7 +155,7 @@
 		freeze={2}
 		searchPlaceholder="Cari kode / nama…"
 		exportName={leaf.label}
-		empty={loading ? 'Memuat data dari database…' : hasBrand || !brands.length ? 'Belum ada model' : 'Anda belum diberi akses brand Equal'}
+		empty={loading ? 'Memuat data dari database…' : hasBrand || !brands.length ? 'Belum ada model' : 'Anda belum diberi akses brand Equaltrev'}
 	/>
 </div>
 
