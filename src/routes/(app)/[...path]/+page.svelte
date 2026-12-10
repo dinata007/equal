@@ -15,6 +15,8 @@
 	import BukuKasBank from '#lib/pages/laporan/BukuKasBank.svelte';
 	import Jurnal from '#lib/pages/laporan/Jurnal.svelte';
 	import Absensi from '#lib/pages/laporan/Absensi.svelte';
+	import ReportSupplier from '#lib/pages/laporan/ReportSupplier.svelte';
+	import ReportPenjualan from '#lib/pages/laporan/ReportPenjualan.svelte';
 	import ClosingStok from '#lib/pages/utilitas/ClosingStok.svelte';
 	import Pengguna from '#lib/pages/pengguna/Pengguna.svelte';
 	import Pegawai from '#lib/pages/pegawai/Pegawai.svelte';
@@ -30,6 +32,8 @@
 		'buku-kas-bank': BukuKasBank,
 		jurnal: Jurnal,
 		absensi: Absensi,
+		'report-supplier': ReportSupplier,
+		'report-penjualan': ReportPenjualan,
 		'closing-stok': ClosingStok,
 		pengguna: Pengguna,
 		pegawai: Pegawai,
@@ -44,7 +48,7 @@
 	});
 </script>
 
-<svelte:head><title>{node?.label ?? 'Tidak ditemukan'} · Equal</title></svelte:head>
+<svelte:head><title>{node?.label ?? 'Tidak ditemukan'} · Equaltrev</title></svelte:head>
 
 {#if !node}
 	<div class="grid place-items-center py-24 text-center">

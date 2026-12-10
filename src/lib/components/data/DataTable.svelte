@@ -24,6 +24,7 @@
 	import { tooltip } from '#lib/dom/tooltip.ts';
 	import Menu, { type MenuItem } from '../ui/Menu.svelte';
 	import Popover from '../ui/Popover.svelte';
+	import Pager from '../ui/Pager.svelte';
 	import ColumnsPanel from './grid/ColumnsPanel.svelte';
 	import ExcelFilter from './grid/ExcelFilter.svelte';
 	import { autoWidth, blankPrefs, compare, compile, describe, filterType, fitWidth, highlight, isActive, loadPrefs, savePrefs, text, val, vkey, vlabel } from './grid/core.ts';
@@ -48,7 +49,8 @@
 		selectable = true,
 		exportName,
 		smallText = false,
-		maxHeight
+		maxHeight,
+		pageSize
 	}: {
 		rows: T[];
 		columns: Col<T>[];
@@ -78,6 +80,8 @@
 		smallText?: boolean;
 		/** tinggi maksimum area gulir (CSS); default = sisa tinggi layar */
 		maxHeight?: string;
+		/** isi: tampilkan per halaman (N baris) dengan pilihan nomor halaman di bawah, bukan gulir panjang */
+		pageSize?: number;
 	} = $props();
 
 	/* ---------------- preferensi tersimpan per user ---------------- */
@@ -162,6 +166,20 @@
 			});
 		return out;
 	});
+
+	/* ---------------- halaman (opsional, bila pageSize diisi) ---------------- */
+	let pageIdx = $state(0);
+	const pageCount = $derived(pageSize ? Math.max(1, Math.ceil(filtered.length / pageSize)) : 1);
+	const curPage = $derived(Math.min(pageIdx, pageCount - 1));
+	const pageStart = $derived(pageSize ? curPage * pageSize : 0);
+	/** baris yang ditampilkan: satu halaman, atau semua hasil saring bila tanpa halaman */
+	const shown = $derived(pageSize ? filtered.slice(pageStart, pageStart + pageSize) : filtered);
+	function goPage(p: number) {
+		pageIdx = p;
+		if (scroller) scroller.scrollTop = 0;
+		scrollTop = 0;
+		activeIdx = -1;
+	}
 	/** pilihan filter + jumlah, dengan filter kolom lain tetap berlaku */
 	function facet(key: string) {
 		const c = colMap.get(key)!;
@@ -216,11 +234,11 @@
 	const someSel = $derived(selectedRows.length > 0 && !allSel);
 
 	function toggleRow(i: number, range = false) {
-		const k = keyOf(filtered[i]);
-		if (range && anchorIdx >= 0 && anchorIdx < filtered.length) {
-			const on = selected.has(keyOf(filtered[anchorIdx]));
+		const k = keyOf(shown[i]);
+		if (range && anchorIdx >= 0 && anchorIdx < shown.length) {
+			const on = selected.has(keyOf(shown[anchorIdx]));
 			for (let j = Math.min(i, anchorIdx); j <= Math.max(i, anchorIdx); j++) {
-				const kj = keyOf(filtered[j]);
+				const kj = keyOf(shown[j]);
 				if (on) selected.add(kj);
 				else selected.delete(kj);
 			}
@@ -281,8 +299,8 @@
 	const uiScale = $derived((TEXT_SIZES.find((size) => size.id === appearance.prefs.textSize)?.scale ?? 100) / 100);
 	const RH = $derived(measured || (prefs.density === 'compact' ? 30.6 : 39.6) * uiScale);
 	const start = $derived(printing ? 0 : Math.max(0, Math.floor(scrollTop / RH) - OVER));
-	const end = $derived(printing ? filtered.length : Math.min(filtered.length, Math.ceil((scrollTop + viewH) / RH) + OVER));
-	const slice = $derived(filtered.slice(start, end));
+	const end = $derived(printing ? shown.length : Math.min(shown.length, Math.ceil((scrollTop + viewH) / RH) + OVER));
+	const slice = $derived(shown.slice(start, end));
 	const tableW = $derived(selW + visible.reduce((s, c) => s + widths[c.key], 0));
 
 	/* ---------------- freeze kolom (freeze panes) ---------------- */
@@ -306,8 +324,8 @@
 		if (scroller && w > scroller.clientWidth * 0.75) return toast.error('Kolom yang di-freeze terlalu lebar untuk layar ini. Sembunyikan atau perkecil beberapa kolom dulu.');
 		prefs.freeze = ci + 1;
 	}
-	const firstVis = $derived(filtered.length ? Math.min(filtered.length, Math.floor(scrollTop / RH) + 1) : 0);
-	const lastVis = $derived(Math.max(firstVis, Math.min(filtered.length, Math.floor((scrollTop + viewH - headH - fh) / RH))));
+	const firstVis = $derived(shown.length ? Math.min(shown.length, Math.floor(scrollTop / RH) + 1) : 0);
+	const lastVis = $derived(Math.max(firstVis, Math.min(shown.length, Math.floor((scrollTop + viewH - headH - fh) / RH))));
 
 	// tinggi baris sebenarnya (border & font bisa membuat ukuran berbeda dari nominal)
 	$effect(() => {
@@ -330,11 +348,13 @@
 			activeIdx = -1;
 			selected.clear();
 			mobileLimit = 30;
+			pageIdx = 0;
 		});
 	});
 	$effect(() => {
 		void sorts;
 		untrack(() => {
+			pageIdx = 0;
 			if (scroller) scroller.scrollTop = 0;
 			scrollTop = 0;
 		});
@@ -368,7 +388,7 @@
 	}
 	function onGridKey(e: KeyboardEvent) {
 		if (e.target !== scroller) return;
-		const n = filtered.length;
+		const n = shown.length;
 		if (!n) return;
 		const pageRows = Math.max(1, Math.floor((viewH - headH - fh) / RH) - 1);
 		const cur = activeIdx < 0 ? firstVis - 1 : activeIdx;
@@ -393,7 +413,7 @@
 				to = n - 1;
 				break;
 			case 'Enter':
-				if (activeIdx >= 0) onrow?.(filtered[activeIdx]);
+				if (activeIdx >= 0) onrow?.(shown[activeIdx]);
 				e.preventDefault();
 				return;
 			case ' ':
@@ -412,8 +432,8 @@
 		e.preventDefault();
 		to = Math.max(0, Math.min(n - 1, to));
 		if (e.shiftKey && showSel) {
-			selected.add(keyOf(filtered[Math.max(0, cur)]));
-			selected.add(keyOf(filtered[to]));
+			selected.add(keyOf(shown[Math.max(0, cur)]));
+			selected.add(keyOf(shown[to]));
 		}
 		activeIdx = to;
 		ensureVisible(to);
@@ -423,7 +443,7 @@
 		activeIdx = i;
 		if (showSel && (e.ctrlKey || e.metaKey)) toggleRow(i);
 		else if (showSel && e.shiftKey) toggleRow(i, true);
-		else onrow?.(filtered[i]);
+		else onrow?.(shown[i]);
 	}
 	const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 	function onWindowKey(e: KeyboardEvent) {
@@ -434,7 +454,7 @@
 		searchEl.select();
 	}
 	function onSearchKey(e: KeyboardEvent) {
-		if (e.key === 'ArrowDown' && filtered.length && scroller?.offsetParent) {
+		if (e.key === 'ArrowDown' && shown.length && scroller?.offsetParent) {
 			e.preventDefault();
 			activeIdx = 0;
 			scroller.focus();
@@ -658,6 +678,8 @@
 
 <svelte:window onkeydown={onWindowKey} onbeforeprint={() => flushSync(() => (printing = true))} onafterprint={() => (printing = false)} />
 
+{#snippet pager()}<Pager page={curPage} count={pageCount} onpage={goPage} />{/snippet}
+
 {#snippet chips()}
 	<div class="no-print flex flex-wrap items-center gap-1.5 border-b border-stone-100 px-3 py-2 dark:border-stone-800 {stickyBar ? 'border-t border-b-0' : ''}">
 		{#each activeFilters as [k, f] (k)}
@@ -774,8 +796,8 @@
 			bind:clientHeight={viewH}
 			onpointerdown={startPan}
 			class="dg-scroll overflow-auto overscroll-x-contain outline-none {scrolledX ? 'is-scrolled-x' : ''} {resizing ? 'cursor-col-resize select-none' : ''} {panning || colDrag ? 'is-dragging' : ''}"
-			style="max-height: {maxHeight ?? (fitH ? `${fitH}px` : 'calc(100dvh - 12.5rem)')}"
-			{@attach maxHeight ? undefined : fitScreen}
+			style={pageSize && !maxHeight ? undefined : `max-height: ${maxHeight ?? (fitH ? `${fitH}px` : 'calc(100dvh - 12.5rem)')}`}
+			{@attach maxHeight || pageSize ? undefined : fitScreen}
 			tabindex="0"
 			role="region"
 			aria-label="Tabel data · panah atas/bawah untuk berpindah baris"
@@ -783,7 +805,7 @@
 			onkeydown={onGridKey}
 			onfocus={(e) => e.target === scroller && activeIdx < 0 && (activeIdx = firstVis - 1)}
 		>
-			<table class="dg" class:dg-small={smallText} role="grid" style="width: max(100%, {tableW}px); --rh: {prefs.density === 'compact' ? 1.9125 : 2.475}rem" aria-rowcount={filtered.length + 1} aria-multiselectable={showSel || undefined}>
+			<table class="dg" class:dg-small={smallText} role="grid" style="width: max(100%, {tableW}px); --rh: {prefs.density === 'compact' ? 1.9125 : 2.475}rem" aria-rowcount={shown.length + 1} aria-multiselectable={showSel || undefined}>
 				<colgroup>
 					{#if showSel}<col style="width: {SEL_W}px" />{/if}
 					{#each visible as c (c.key)}<col style="width: {widths[c.key]}px" />{/each}
@@ -856,7 +878,7 @@
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
 						<tr
 							data-row
-							aria-rowindex={i + 2}
+							aria-rowindex={pageStart + i + 2}
 							aria-selected={showSel ? sel : undefined}
 							class="{onrow ? 'cursor-pointer' : ''} {sel ? 'is-sel' : ''} {i === activeIdx ? 'is-active' : ''} {rowClass?.(r) ?? ''}"
 							onmousedown={(e) => e.shiftKey && e.preventDefault()}
@@ -886,8 +908,8 @@
 							<td class="dg-fill"></td>
 						</tr>
 					{/each}
-					{#if end < filtered.length}
-						<tr class="dg-spacer" aria-hidden="true" style="height: {(filtered.length - end) * RH}px"><td colspan={visible.length + 2}></td></tr>
+					{#if end < shown.length}
+						<tr class="dg-spacer" aria-hidden="true" style="height: {(shown.length - end) * RH}px"><td colspan={visible.length + 2}></td></tr>
 					{/if}
 				</tbody>
 				{#if sumCols.length}
@@ -956,8 +978,16 @@
 		<!-- status -->
 		<div class="no-print @container flex items-center justify-between gap-3 border-t border-stone-100 px-4 py-2 text-xs text-stone-500 dark:border-stone-800">
 			<span class="shrink-0 tabular-nums">
-				Baris {num(firstVis)}–{num(lastVis)} dari {num(filtered.length)}{#if filtered.length < rows.length}<span class="text-stone-400"> · disaring dari {num(rows.length)}</span>{/if}
+				{#if pageSize}
+					Baris {num(pageStart + 1)}–{num(pageStart + shown.length)} dari {num(filtered.length)}
+				{:else}
+					Baris {num(firstVis)}–{num(lastVis)} dari {num(filtered.length)}
+				{/if}
+				{#if filtered.length < rows.length}<span class="text-stone-400"> · disaring dari {num(rows.length)}</span>{/if}
 			</span>
+			{#if pageSize}
+				{@render pager()}
+			{:else}
 			<!-- petunjuk keyboard hanya bila tabelnya cukup lebar (bukan lebar layar: tabel bisa di kartu sempit) -->
 			<span class="hidden items-center gap-3 text-stone-400 @3xl:flex">
 				<span><kbd class="dg-kbd">/</kbd> cari</span>
@@ -966,13 +996,14 @@
 				{#if showSel}<span><kbd class="dg-kbd">Spasi</kbd> centang</span>{/if}
 				<span><kbd class="dg-kbd">Shift</kbd>+klik judul: multi-sort</span>
 			</span>
+			{/if}
 		</div>
 	</div>
 
 	<!-- ============ HP: kartu ============ -->
 	{#if card}
 		<ul bind:this={cardsEl} class="divide-y divide-stone-100 md:hidden dark:divide-stone-800">
-			{#each filtered.slice(0, mobileLimit) as r (keyOf(r))}
+			{#each pageSize ? shown : filtered.slice(0, mobileLimit) as r (keyOf(r))}
 				<li>
 					<button class="block w-full px-4 py-3 text-left focus-visible:-outline-offset-2 active:bg-stone-50 dark:active:bg-stone-800/50" onclick={() => onrow?.(r)}>
 						{@render card(r)}
@@ -980,12 +1011,19 @@
 				</li>
 			{/each}
 		</ul>
-		<div class="flex items-center justify-center gap-2 px-4 py-3 text-xs text-stone-400 md:hidden">
-			{num(Math.min(mobileLimit, filtered.length))} dari {num(filtered.length)}
-			{#if filtered.length > mobileLimit}
-				{#key mobileLimit}<span {@attach loadMore} class="size-1.5 animate-pulse rounded-full bg-stone-300"></span>{/key}
-			{/if}
-		</div>
+		{#if pageSize}
+			<div class="flex flex-col items-center gap-2 border-t border-stone-100 px-4 py-3 text-xs text-stone-500 md:hidden dark:border-stone-800">
+				<span class="tabular-nums">{num(pageStart + 1)}–{num(pageStart + shown.length)} dari {num(filtered.length)}</span>
+				{@render pager()}
+			</div>
+		{:else}
+			<div class="flex items-center justify-center gap-2 px-4 py-3 text-xs text-stone-400 md:hidden">
+				{num(Math.min(mobileLimit, filtered.length))} dari {num(filtered.length)}
+				{#if filtered.length > mobileLimit}
+					{#key mobileLimit}<span {@attach loadMore} class="size-1.5 animate-pulse rounded-full bg-stone-300"></span>{/key}
+				{/if}
+			</div>
+		{/if}
 	{/if}
 {/if}
 

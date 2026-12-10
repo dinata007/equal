@@ -1,7 +1,7 @@
 /**
  * Posisi stok toko untuk Dashboard. Hanya baca, mengikuti rumus laporan PowerBuilder w_02b_r01_acc /
  * d_02b_r01_acc: saldo S_AWAL_TOKO + mutasi TERIMA, RETUR, JUAL, dan RETUR JUAL.
- * Nilai akhir = qty × M_PRODUK.hjual (dipetakan sebagai hbeli di DataWindow tersebut).
+ * Nilai akhir = qty × M_PRODUK.hjual. Di Equal kolom hjual dianggap Harga Beli (di DataWindow tersebut juga dipetakan sebagai hbeli).
  */
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
@@ -23,7 +23,7 @@ export interface StokData {
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
-const MAX_SPAN_DAYS = 630;
+const MAX_SPAN_DAYS = 750;
 const cache = new Map<string, { at: number; data: Promise<StokData> }>();
 const isDate = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 

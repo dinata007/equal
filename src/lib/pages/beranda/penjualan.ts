@@ -77,10 +77,11 @@ export class Sales {
 	pick(from: string, to: string, channel = '', category = '', payment = ''): Slice {
 		const rows: Sale[] = [];
 		let trx = 0;
+		const pays = payment ? payment.split(PAY_SEP) : null;
 		for (let d = from; d <= to; d = addDays(d, 1)) {
-			for (const r of this.rows.get(d) ?? []) if ((!channel || r.ch === channel) && (!category || r.cat === category) && (!payment || r.payment === payment)) rows.push(r);
+			for (const r of this.rows.get(d) ?? []) if ((!channel || r.ch === channel) && (!category || r.cat === category) && (!pays || pays.includes(r.payment))) rows.push(r);
 			// transaksi berbeda: bila kategori dipilih, hitung per kategori itu; bila tidak, per dokumen utuh
-			for (const x of this.docs.get(d) ?? []) if (x.cat === category && (!channel || x.ch === channel) && (!payment || x.payment === payment)) trx += x.n;
+			for (const x of this.docs.get(d) ?? []) if (x.cat === category && (!channel || x.ch === channel) && (!pays || pays.includes(x.payment))) trx += x.n;
 		}
 		return { rows, trx };
 	}
@@ -117,8 +118,8 @@ export const pctChange = (cur: number, prev: number) => (prev ? ((cur - prev) / 
 
 /* ---------------- muat ---------------- */
 
-/** rentang + periode pembanding dikirim sekaligus; API penjualan mengizinkan hingga 600 hari */
-export const MAX_DAYS = 300;
+/** rentang + periode pembanding dikirim sekaligus (2 × 360 hari); API penjualan/produksi mengizinkan hingga 720 hari, stok 750 */
+export const MAX_DAYS = 360;
 /** data terlama di database lama */
 export const MIN_DATE = '2020-07-01';
 
@@ -134,4 +135,22 @@ export function loadSales(from: string, to: string, fresh = false, brand = ''): 
 	if (cache.size > 6) cache.delete(cache.keys().next().value!);
 	p.catch(() => cache.get(key) === p && cache.delete(key));
 	return p;
+}
+
+/** pemisah nilai filter jenis bayar gabungan, mis. 'TRANSFER+UTANG' = salah satu dari keduanya */
+export const PAY_SEP = '+';
+
+/** Nama jenis bayar untuk tampilan (nilai asli database tetap dipakai untuk filter): UTANG ditampilkan HUTANG */
+export const payLabel = (value: string): string => {
+	if (value.includes(PAY_SEP)) return value.split(PAY_SEP).map(payLabel).join(' + ');
+	const v = value.trim();
+	return !v ? '(kosong)' : v.toUpperCase() === 'UTANG' ? 'HUTANG' : v;
+};
+
+/** pilihan filter jenis bayar: tiap jenis + gabungan TRANSFER + HUTANG (bila keduanya ada) */
+export function payOptions(payments: string[]) {
+	const opts = payments.map((value) => ({ value, label: payLabel(value) }));
+	const combo = ['TRANSFER', 'UTANG'];
+	if (combo.every((c) => payments.includes(c))) opts.push({ value: combo.join(PAY_SEP), label: payLabel(combo.join(PAY_SEP)) });
+	return opts;
 }
