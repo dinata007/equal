@@ -238,11 +238,17 @@ export function describe<T>(f: FilterValue, type: FilterType, c: Col<T>): string
 }
 
 /* ---------------- sort ---------------- */
+/**
+ * Urutan teks alami ("A2" < "A10"). Satu collator dipakai ulang: localeCompare(…, 'id', { numeric: true })
+ * membuat collator baru tiap panggilan — sort 15 ribu baris jadi ±14× lebih lambat (detik, layar membeku).
+ */
+export const textCompare = new Intl.Collator('id', { numeric: true }).compare;
+
 export function compare<T>(c: Col<T>, a: T, b: T): number {
 	const x = val(c, a);
 	const y = val(c, b);
 	if (typeof x === 'number' && typeof y === 'number') return x - y;
-	return String(x ?? '').localeCompare(String(y ?? ''), 'id', { numeric: true });
+	return textCompare(String(x ?? ''), String(y ?? ''));
 }
 
 /* ---------------- lebar kolom ---------------- */
