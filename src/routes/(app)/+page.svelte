@@ -896,7 +896,10 @@
 		{/if}
 		<div class="min-w-0 flex-1">
 			<div class="flex items-baseline justify-between gap-3">
-				<span class="truncate text-sm font-medium">{r.name}</span>
+				<span class="flex min-w-0 items-baseline gap-1.5">
+					<span class="truncate text-sm font-medium">{r.name}</span>
+					{#if r.age != null}<span class="shrink-0 rounded bg-stone-100 px-1 text-[10px] text-stone-500 tabular-nums dark:bg-stone-800 dark:text-stone-400" title="Umur: diterima pertama di toko {fdate(r.received)}">umur {num(r.age)} hr</span>{/if}
+				</span>
 				<span class="shrink-0 text-sm font-medium tabular-nums">
 					{#if prodTab === 'bottom' && r.qty <= 0}<span class="text-rose-600 dark:text-rose-400">Tidak terjual</span>{:else}{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}{/if}
 				</span>
