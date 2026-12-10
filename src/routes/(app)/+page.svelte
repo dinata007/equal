@@ -632,7 +632,7 @@
 		const out: Note[] = [];
 		const b = stockBase;
 		if (!b || !stockNow) return out;
-		out.push({ tone: 'info', lead: `Stok ${num(stockNow.qty)} pcs senilai ${short(stockNow.nilai)}`, text: `di toko EQUALTREV per ${fdate(per.to)} (nilai dihitung dari harga jual).` });
+		out.push({ tone: 'info', lead: `Stok ${num(stockNow.qty)} pcs senilai ${short(stockNow.nilai)}`, text: `di toko EQUALTREV per ${fdate(per.to)} (nilai = qty × harga beli).` });
 		if (b.cover != null)
 			out.push({
 				tone: b.cover > 90 || b.cover < 14 ? 'down' : 'up',
@@ -981,8 +981,8 @@
 							<p class="truncate text-lg font-semibold tabular-nums">{num(stockNow.qty)} <span class="text-xs font-normal text-stone-500">pcs</span></p>
 						</div>
 						<div class="min-w-0">
-							<p class="text-[11px] text-stone-400">Nilai persediaan</p>
-							<p class="truncate text-lg font-semibold tabular-nums" title={money(stockNow.nilai)}>{short(stockNow.nilai)}</p>
+							<p class="text-[11px] text-stone-400">Nilai persediaan <span class="text-stone-400/80">· harga beli</span></p>
+							<p class="truncate text-lg font-semibold tabular-nums" title="{money(stockNow.nilai)} (qty × harga beli)">{short(stockNow.nilai)}</p>
 						</div>
 					</div>
 				{:else}
