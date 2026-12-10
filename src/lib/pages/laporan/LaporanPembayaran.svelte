@@ -5,13 +5,12 @@
 	 * - Per Bulan: baris = saat nota, pelunasan, total, transaksi; kolom = Jan–Des
 	 * Tahun berjalan: s.d. hari ini.
 	 */
-	import { api } from '#lib/util/api.ts';
 	import { money, num, short } from '#lib/util/format.ts';
 	import type { PaymentReport } from '#lib/server/toko-report-pembayaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
 
-	let { year, storeId, location }: { year: number; storeId: string; location: string } = $props();
+	let { data, loading, error, year, location }: { data: PaymentReport | null; loading: boolean; error: string; year: number; location: string } = $props();
 
 	const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 	const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
@@ -22,32 +21,8 @@
 		{ key: 'lunas', label: 'Pelunasan' }
 	];
 
-	let data = $state<PaymentReport | null>(null);
-	let loading = $state(false);
-	let error = $state('');
-	let requestNo = 0;
 	let per = $state<'day' | 'month'>('day');
 	let metric = $state<Metric>('total');
-
-	$effect(() => {
-		const params = new URLSearchParams({ mode: 'pembayaran', year: String(year), store: storeId });
-		const current = ++requestNo;
-		loading = true;
-		error = '';
-		api<PaymentReport>(`/api/toko/report-penjualan?${params}`)
-			.then((result) => {
-				if (current === requestNo) data = result;
-			})
-			.catch((e: unknown) => {
-				if (current === requestNo) error = e instanceof Error ? e.message : 'Laporan pembayaran gagal dimuat';
-			})
-			.finally(() => {
-				if (current === requestNo) loading = false;
-			});
-		return () => {
-			requestNo++;
-		};
-	});
 
 	/** batas data: tahun berjalan s.d. hari ini */
 	const lastMonth = $derived(data?.asOf ? Number(data.asOf.slice(5, 7)) : 12);

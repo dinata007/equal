@@ -1,5 +1,5 @@
 <script lang="ts">
-	/** Report Supplier (Toko): pivot qty penjualan per Supplier, Kategori & Department, Januari–Desember. */
+	/** Report Supplier (Toko): pivot qty penjualan per Supplier, Kategori & Department, Januari–Desember; paling bawah analisa otomatis. */
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { api } from '#lib/util/api.ts';
 	import type { Leaf } from '#lib/domain/menu.ts';
@@ -8,6 +8,7 @@
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import ReportShell from './ReportShell.svelte';
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
+	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
 
 	let { leaf }: { leaf: Leaf } = $props();
 
@@ -54,4 +55,8 @@
 	{/snippet}
 
 	<PivotQtyPenjualan bind:this={pivot} {data} {loading} {error} {year} {location} id="report-supplier:pivot" dims={['supplier', 'kat', 'dept']} initial={['supplier', 'kat', 'dept']} />
+
+	<div class="mt-6">
+		<AnalisaOtomatis scope="supplier" pivot={data} {loading} {location} />
+	</div>
 </ReportShell>
