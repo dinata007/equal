@@ -1,5 +1,6 @@
 /**
- * Report Supplier (Toko), per tahun Januari–Desember: jumlah customer yang membeli per bulan.
+ * Bantuan report toko per tahun: cek akses & parameter (tokoReportParams), daftar tahun penjualan,
+ * dan jumlah customer yang membeli per bulan (dipakai Report Customer).
  */
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
@@ -41,8 +42,17 @@ export function tokoReportParams(user: SessionUser, path: string, name: string, 
 	return { y, store: assignedStore || requestedStore };
 }
 
-export async function tokoCustomerPerBulan(user: SessionUser, year: unknown, selectedStore: unknown): Promise<CustomerYearReport> {
-	const { y, store } = tokoReportParams(user, REPORT_SUPPLIER_PATH, 'Report Supplier', year, selectedStore);
+/**
+ * jumlah customer berbeda yang membeli per bulan & setahun (kartu & tabel Jumlah Customer di Report Customer).
+ * `access` = menu yang memberi hak lihat.
+ */
+export async function tokoCustomerPerBulan(
+	user: SessionUser,
+	year: unknown,
+	selectedStore: unknown,
+	access: { path: string; name: string }
+): Promise<CustomerYearReport> {
+	const { y, store } = tokoReportParams(user, access.path, access.name, year, selectedStore);
 	const req = await request();
 	req.input('from', sql.Date, `${y}-01-01`);
 	req.input('to', sql.Date, `${y + 1}-01-01`);
