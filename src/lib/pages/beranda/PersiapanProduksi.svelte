@@ -211,7 +211,7 @@
 			</table>
 		</div>
 		<div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
-			<span>Saran produksi = rata-rata terjual per hari × {HORIZON} + cadangan 10% − stok. Tren vs {prevLabel.toLowerCase()}.{tab === 'model' ? ' Model: 30 terlaris.' : ''}</span>
+			<span>Terjual = qty terjual periode ini (persen = porsi). Tren = vs {prevLabel.toLowerCase()}. Stok = stok toko akhir periode. Cukup = stok ÷ rata-rata terjual per hari (hari). Saran produksi = rata-rata terjual per hari × {HORIZON} + cadangan 10% − stok.{tab === 'model' ? ' Model: 30 terlaris.' : ''}</span>
 			{#if rows.length > 10}<button type="button" class="btn btn-ghost btn-sm" onclick={() => (showAll = !showAll)}>{showAll ? 'Tampilkan 10 teratas' : `Tampilkan semua (${num(rows.length)})`}</button>{/if}
 		</div>
 	{/if}

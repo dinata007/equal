@@ -97,4 +97,7 @@
 			/>
 		</div>
 	{/if}
+	<p class="border-t border-stone-100 px-4 py-3 text-[11px] leading-snug text-stone-400 sm:px-5 dark:border-stone-800">
+		Total pembelian = total nota jual customer (tanpa booking & nota batal); total pembayaran = yang sudah dibayar, termasuk pelunasan; sisa hutang = selisihnya. Dihitung dari semua tanggal, tidak ikut filter dashboard; hanya customer yang masih punya sisa hutang, urut sisa terbesar.
+	</p>
 </section>
