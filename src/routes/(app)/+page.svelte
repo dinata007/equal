@@ -326,18 +326,18 @@
 
 	/* ---------------- insight otomatis ---------------- */
 	const insights = $derived.by(() => {
-		const out: { tone: 'up' | 'down' | 'info'; lead: string; text: string }[] = [];
+		const out: { tone: 'up' | 'down' | 'info'; lead: string; text: string; note: string }[] = [];
 		if (!cur.rows.length) return out;
 		const g = chRows.filter((r) => r.growth != null && r.st.sales > 0 && (!channel || r.id === channel)).sort((a, b) => Math.abs(b.growth!) - Math.abs(a.growth!))[0];
-		if (g) out.push({ tone: g.growth! >= 0 ? 'up' : 'down', lead: `${g.name} ${g.growth! >= 0 ? 'naik' : 'turun'} ${num(Math.round(Math.abs(g.growth!)))}%`, text: `vs ${per.prevLabel.toLowerCase()} · ${short(g.st.sales)}` });
+		if (g) out.push({ tone: g.growth! >= 0 ? 'up' : 'down', lead: `${g.name} ${g.growth! >= 0 ? 'naik' : 'turun'} ${num(Math.round(Math.abs(g.growth!)))}%`, text: `vs ${per.prevLabel.toLowerCase()} · ${short(g.st.sales)}`, note: 'Customer dengan perubahan penjualan terbesar (naik atau turun) dibanding periode pembanding.' });
 		const cat = [...catSlices].sort((a, b) => b.value - a.value)[0];
 		const catTotal = catSlices.reduce((t, c) => t + c.value, 0);
-		if (cat?.value && !category) out.push({ tone: 'info', lead: `${cat.label} menyumbang ${num(Math.round((cat.value / catTotal) * 100))}%`, text: `${catMeasure === 'qty' ? 'qty' : 'nilai'} penjualan periode ini` });
+		if (cat?.value && !category) out.push({ tone: 'info', lead: `${cat.label} menyumbang ${num(Math.round((cat.value / catTotal) * 100))}%`, text: `${catMeasure === 'qty' ? 'qty' : 'nilai'} penjualan periode ini`, note: 'Kategori dengan porsi terbesar di kartu Penjualan per Kategori.' });
 		const dowTotals = DOW.map((_, i) => heat.values.reduce((t, r) => t + r[i], 0));
 		const best = dowTotals.indexOf(Math.max(...dowTotals));
-		if (dowTotals[best] > 0) out.push({ tone: 'info', lead: `${['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'][best]} paling ramai`, text: `rata-rata ${short(dowTotals[best])} per hari` });
+		if (dowTotals[best] > 0) out.push({ tone: 'info', lead: `${['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'][best]} paling ramai`, text: `rata-rata ${short(dowTotals[best])} per hari`, note: 'Hari dengan rata-rata penjualan tertinggi, dijumlah dari customer di kartu Pola Penjualan Mingguan.' });
 		const top = topProducts[0];
-		if (top) out.push({ tone: 'info', lead: `${top.name} terlaris`, text: `${num(top.qty)} pcs · ${short(top.amount)}` });
+		if (top) out.push({ tone: 'info', lead: `${top.name} terlaris`, text: `${num(top.qty)} pcs · ${short(top.amount)}`, note: 'Produk teratas di daftar Produk Terlaris (urutan Nilai/Qty sesuai pilihan di sana).' });
 		return out.slice(0, 4);
 	});
 
@@ -785,7 +785,7 @@
 	</div>
 {/snippet}
 
-{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet, sparkFmt?: (v: number) => string, sparkPrev?: number[])}
+{#snippet kpi(icon: typeof ReceiptText, color: string, label: string, value: string, full: string, delta: number | null, spark: number[], foot?: string, upGood = true, onclick?: () => void, subtext?: string, action = 'Detail', extra?: Snippet, sparkFmt?: (v: number) => string, sparkPrev?: number[], note?: string)}
 	{@const Icon = icon}
 	{#if extra}<div class="card flex min-w-0 flex-col overflow-hidden">{@render kpiBody()}{@render extra()}</div>{:else}{@render kpiBody()}{/if}
 	{#snippet kpiBody()}
@@ -809,6 +809,7 @@
 			<span class="truncate text-stone-400">{foot ?? 'vs ' + per.prevLabel.toLowerCase()}</span>
 		</div>
 		<div class="-mx-1 mt-auto pt-2"><Sparkline values={spark} height={34} {color} labels={sparkFmt ? sparkLabels : undefined} fmt={sparkFmt} prev={sparkPrev} prevLabel={per.prevLabel} /></div>
+		{#if note}<p class="mt-2 text-[11px] leading-snug text-stone-400">{note}</p>{/if}
 		{#if onclick}<span class="absolute top-3 right-3 inline-flex items-center gap-0.5 text-[11px] text-stone-400">{action} <ChevronRight class="size-3" /></span>{/if}
 	</svelte:element>
 	{/snippet}
@@ -968,7 +969,7 @@
 
 	<!-- KPI -->
 	<div class="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
-		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined, short, prevSeries.map((x) => x.sales))}
+		{@render kpi(BadgeDollarSign, 'var(--viz-1)', 'Total Penjualan', short(s.sales), money(s.sales), pctChange(s.sales, p.sales), series.map((x) => x.sales), undefined, true, () => (catOpen = true), `${num(s.qty)} pcs`, 'Detail', analysis.length ? salesAnalysisButton : undefined, short, prevSeries.map((x) => x.sales), `Penjualan kotor (qty × harga − diskon per baris) nota jual toko, online & marketplace EQUALTREV; retur tidak mengurangi. Persen & garis abu-abu = ${per.prevLabel.toLowerCase()}.`)}
 		{#if showStock}
 			<div class="card flex min-w-0 flex-col overflow-hidden">
 			<div class="flex-1 p-3.5 sm:p-4">
@@ -996,11 +997,12 @@
 						Saldo stok belum tersedia untuk periode ini karena saldo awal bulan belum ada.
 					</div>
 				{/if}
+				<p class="mt-2 text-[11px] leading-snug text-stone-400">Saldo awal bulan + terima − retur − jual + retur jual s.d. {fdate(per.to)}, semua toko EQUALTREV; nilai = qty × harga beli. Tidak ikut filter customer, kategori & jenis bayar.</p>
 			</div>
 			{#if stockAnalysis.length}{@render insightButtons('stock', stockAnalysis, stockProblems)}{/if}
 			</div>
 		{/if}
-		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx), undefined, true, undefined, undefined, 'Detail', undefined, (v) => `${num(v)} trx`, prevSeries.map((x) => x.trx))}
+		{@render kpi(ReceiptText, 'var(--viz-3)', 'Jumlah Transaksi', num(s.trx), `${num(s.qty)} pcs terjual`, pctChange(s.trx, p.trx), series.map((x) => x.trx), undefined, true, undefined, undefined, 'Detail', undefined, (v) => `${num(v)} trx`, prevSeries.map((x) => x.trx), `Jumlah nota penjualan berbeda pada periode; satu nota dihitung sekali walau berisi banyak barang. Persen = vs ${per.prevLabel.toLowerCase()}.`)}
 		{#if month}
 			<div class="card flex min-w-0 flex-col p-3.5 sm:p-4">
 				<div class="flex items-start gap-3">
@@ -1023,6 +1025,7 @@
 						<div class="h-2 rounded-full transition-[width] duration-500" style="width:{month.progress}%;background:var(--viz-1)"></div>
 					</div>
 				</div>
+				<p class="mt-2 text-[11px] leading-snug text-stone-400">Penjualan bulan ini s.d. hari ini ÷ jumlah hari berjalan × jumlah hari sebulan, dibanding total bulan lalu; bar = capaian berjalan terhadap bulan lalu. Tidak ikut pilihan periode, ikut filter customer, kategori & jenis bayar.</p>
 			</div>
 		{/if}
 	</div>
@@ -1035,7 +1038,7 @@
 					<span class="grid size-8 shrink-0 place-items-center rounded-lg {ins.tone === 'up' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400' : ins.tone === 'down' ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400' : 'bg-brand-100 text-brand-700 dark:bg-brand-500/15'}">
 						{#if ins.tone === 'up'}<TrendingUp class="size-4" />{:else if ins.tone === 'down'}<TrendingDown class="size-4" />{:else}<Sparkles class="size-4" />{/if}
 					</span>
-					<p class="min-w-0 text-sm leading-snug"><span class="block truncate font-medium">{ins.lead}</span><span class="block truncate text-xs text-stone-500">{ins.text}</span></p>
+					<p class="min-w-0 text-sm leading-snug"><span class="block truncate font-medium">{ins.lead}</span><span class="block truncate text-xs text-stone-500">{ins.text}</span><span class="mt-1 block text-[11px] leading-snug text-stone-400">{ins.note}</span></p>
 				</div>
 			{/each}
 		</div>
@@ -1084,6 +1087,13 @@
 					{/if}
 				</p>
 			{/if}
+			<p class="mt-3 text-[11px] leading-snug text-stone-400">
+				{#if vsBeli}
+					Tiap titik = {per.size === 1 ? 'satu hari' : 'satu minggu'}. Penjualan = penjualan kotor (ikut semua filter). Pembelian = penerimaan barang di gudang (TERIMA) menurut tanggal terima, nilai setelah diskon nota; retur ke supplier tidak dikurangkan; ikut filter kategori.
+				{:else}
+					Tiap titik = {per.size === 1 ? 'satu hari' : 'satu minggu'}; garis abu-abu = {prevPeriodText} ({per.prevLabel.toLowerCase()}) sebagai pembanding. {metric === 'trx' ? 'Transaksi = jumlah nota berbeda.' : 'Penjualan = qty × harga − diskon per baris; retur tidak mengurangi.'} Ikut semua filter.
+				{/if}
+			</p>
 		</section>
 
 		<!-- kategori -->
@@ -1102,6 +1112,7 @@
 				selected={category}
 				onselect={(k) => (category = category === k ? '' : k)}
 			/>
+			<p class="mt-3 text-[11px] leading-snug text-stone-400">Porsi {catMeasure === 'qty' ? 'qty' : 'nilai'} penjualan tiap kategori produk pada periode; ikut filter customer & jenis bayar. Filter kategori tidak menyembunyikan kategori lain supaya perbandingan tetap terlihat — kategori terpilih ditandai.</p>
 		</section>
 	</div>
 
@@ -1158,6 +1169,9 @@
 					</tbody>
 				</table>
 			</div>
+			<p class="border-t border-stone-100 px-4 py-3 text-[11px] leading-snug text-stone-400 sm:px-5 dark:border-stone-800">
+				Penjualan & jumlah nota (Trx) tiap customer pada periode; ikut filter kategori & jenis bayar. Tumbuh = vs {per.prevLabel.toLowerCase()}. Kontribusi = porsi dari total penjualan semua customer. Nota tanpa kode customer masuk "Pelanggan Umum".
+			</p>
 		</section>
 
 		<!-- pola harian -->
@@ -1174,6 +1188,9 @@
 				{/if}
 			</div>
 			<Heatmap rows={heat.rows} cols={DOW} values={heat.values} fmt={money} cellFmt={(v) => (v >= 1e6 ? (v / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + 'jt' : Math.round(v / 1e3) + 'rb')} />
+			<p class="mt-3 text-[11px] leading-snug text-stone-400">
+				Isi sel = total penjualan customer di hari itu ÷ banyaknya hari itu dalam periode (hari tanpa penjualan ikut dihitung); jt = juta, rb = ribu. Baris = {showAllWeeklyCustomers ? 'semua customer' : channel ? 'customer terpilih' : `${TOP_CUSTOMERS} customer dengan penjualan terbesar`}; ikut filter kategori & jenis bayar.
+			</p>
 		</section>
 	</div>
 
@@ -1198,7 +1215,7 @@
 				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
 					<p class="text-[11px] text-stone-400">
 						<span class="font-medium text-stone-500 tabular-nums">{num(prodStart + 1)}–{num(Math.min(prodStart + PROD_PAGE, prodList.length))} dari {num(prodList.length)}</span> ·
-						{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · stok per {fdate(per.to)} · hr = dari pertama terima barang s.d. jual terakhir
+						{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · nilai = qty × harga − diskon per baris · stok = stok toko per {fdate(per.to)}{prodTab === 'top' ? ' · ikut semua filter' : ' · umur = hari sejak pertama diterima di toko · ikut filter kategori'} · hr = dari pertama terima barang s.d. jual terakhir
 					</p>
 					<Pager page={prodCurPage} count={prodPages} onpage={(p) => (prodPage = p)} />
 				</div>
