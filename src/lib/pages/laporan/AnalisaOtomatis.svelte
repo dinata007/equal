@@ -6,10 +6,13 @@
 	/**
 	 * Analisa otomatis (berbasis aturan, bukan model AI) untuk Report Penjualan, Report Customer & Report Supplier:
 	 * merangkum data menu itu menjadi Analisa, Permasalahan, Solusi & Catatan. Ambang batas di konstanta LIMIT.
-	 * Semua memakai data pivot (toko-report-penjualan.ts); Penjualan juga pembayaran & fast moving, Customer juga jumlah customer.
+	 * Semua memakai data pivot (toko-report-penjualan.ts); Penjualan juga pembayaran, fast moving & perbandingan menjelang Idul Fitri,
+	 * Customer juga jumlah customer.
 	 */
 	import { CircleCheck, Info, Lightbulb, TriangleAlert } from '@lucide/svelte';
-	import { num, short } from '#lib/util/format.ts';
+	import { addDays, date as fdate, num, short } from '#lib/util/format.ts';
+	import { IDUL_FITRI, LEBARAN_DAYS, LEBARAN_MONTH } from '#lib/domain/idul-fitri.ts';
+	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import type { PaymentReport } from '#lib/server/toko-report-pembayaran.ts';
 	import type { FastMovingReport } from '#lib/server/toko-report-fastmoving.ts';
@@ -20,6 +23,7 @@
 		pivot,
 		pay = null,
 		fast = null,
+		lebaran = null,
 		jumlah = null,
 		loading,
 		location
@@ -28,6 +32,8 @@
 		pivot: PivotReport | null;
 		pay?: PaymentReport | null;
 		fast?: FastMovingReport | null;
+		/** 3 bulan menjelang Idul Fitri, tahun ini vs tahun lalu (Report Penjualan) */
+		lebaran?: LebaranReport | null;
 		/** jumlah customer per bulan (Report Customer) */
 		jumlah?: CustomerYearReport | null;
 		loading: boolean;
@@ -56,7 +62,9 @@
 		monthDrop: -20, // bulan lengkap terakhir vs bulan sebelumnya
 		trendDrop: -30, // supplier: 3 bulan terakhir vs 3 bulan sebelumnya
 		dormant: 10, // porsi penjualan customer yang berhenti belanja 3 bulan terakhir
-		activeDrop: -30 // customer aktif bulan lengkap terakhir vs rata-rata bulan sebelumnya
+		activeDrop: -30, // customer aktif bulan lengkap terakhir vs rata-rata bulan sebelumnya
+		lebaranDown: -10, // penjualan 3 bulan menjelang Idul Fitri vs tahun lalu
+		lebaranKatDown: -20 // kategori menjelang Idul Fitri vs tahun lalu
 	};
 
 	type Point = { lead: string; text: string };
@@ -312,6 +320,93 @@
 				});
 			out.catatan.push('Status Fast/Mid/Slow memakai sell-through kumulatif sejak barang diterima, sehingga design lama cenderung Fast.');
 		} else out.catatan.push('Data fast moving belum termuat, analisa design belum ikut.');
+
+		if (lebaran) idulFitri(out, lebaran);
+		else out.catatan.push('Data perbandingan menjelang Idul Fitri belum termuat (atau tanggal hari raya belum diisi), analisa Lebaran belum ikut.');
+	}
+
+	/** 3 bulan (90 hari) menjelang Idul Fitri tahun ini vs tahun lalu; bulan = 30 hari dihitung mundur dari hari raya */
+	function idulFitri(out: Out, lb: LebaranReport) {
+		const y = lb.year;
+		const PER = LEBARAN_DAYS / LEBARAN_MONTH;
+		const done = (d: number) => addDays(lb.lebaran, -d) <= lb.asOf;
+		const bulan = (d: number) => PER - 1 - Math.floor((d - 1) / LEBARAN_MONTH); // 0 = Bulan -3 … 2 = Bulan -1
+		const label = (i: number) => `Bulan -${PER - i}`;
+		const range = (i: number) => `H-${LEBARAN_DAYS - LEBARAN_MONTH * i} s.d. H-${LEBARAN_DAYS - LEBARAN_MONTH * (i + 1) + 1}`;
+		const cur = { amt: Array(PER).fill(0), qty: Array(PER).fill(0) };
+		const prev = { amt: Array(PER).fill(0), qty: Array(PER).fill(0) }; // hari yang sama dengan tahun ini
+		const prevFull = Array(PER).fill(0);
+		const katCur = new Map<string, number>();
+		const katPrev = new Map<string, number>();
+		let days = 0;
+		for (let d = 1; d <= LEBARAN_DAYS; d++) if (done(d)) days++;
+		for (const [yi, d, k, qty, amt] of lb.rows) {
+			const i = bulan(d);
+			if (yi === 1) prevFull[i] += amt;
+			if (!done(d)) continue;
+			const t = yi === 0 ? cur : prev;
+			t.amt[i] += amt;
+			t.qty[i] += qty;
+			const km = yi === 0 ? katCur : katPrev;
+			km.set(k, (km.get(k) ?? 0) + amt);
+		}
+		const when = `${fdate(addDays(lb.lebaran, -LEBARAN_DAYS))} – ${fdate(addDays(lb.lebaran, -1))}`;
+		if (!days) {
+			out.catatan.push(`Periode 3 bulan menjelang Idul Fitri ${y} (${when}) belum dimulai, perbandingan Lebaran belum bisa dihitung.`);
+			return;
+		}
+		const cA = sum(cur.amt), pA = sum(prev.amt);
+		const ch = change(cA, pA);
+		const partial = days < LEBARAN_DAYS;
+		if (ch != null)
+			out.analisa.push({
+				lead: `Menjelang Idul Fitri ${ch >= 0 ? 'naik' : 'turun'} ${p1(Math.abs(ch))} vs ${y - 1}`,
+				text: `— 3 bulan sebelum hari raya${partial ? ` (${num(days)} hari pertama)` : ''}: ${rp(cA)} (${num(sum(cur.qty))} pcs) vs ${rp(pA)} (${num(sum(prev.qty))} pcs).`
+			});
+		else if (cA) out.analisa.push({ lead: `Penjualan menjelang Idul Fitri ${rp(cA)}`, text: `— tidak ada penjualan pada periode yang sama tahun ${y - 1}.` });
+
+		// bulan puncak menjelang Lebaran, tahun ini & tahun lalu
+		const peak = (a: number[]) => a.reduce((b, v, i) => (v > a[b] ? i : b), 0);
+		if (!partial && cA) {
+			const pc = peak(cur.amt), pp = peak(prevFull);
+			out.analisa.push({
+				lead: `Puncak menjelang Lebaran di ${label(pc)}`,
+				text: `(${range(pc)}) = ${p1(pct(cur.amt[pc], cA))} dari 3 bulan${sum(prevFull) ? `; tahun ${y - 1} puncaknya ${pc === pp ? 'sama' : `di ${label(pp)}`}` : ''}.`
+			});
+		}
+
+		// bulan yang turun paling dalam
+		const monthCh = cur.amt.map((v, i) => ({ i, ch: change(v, prev.amt[i]) })).filter((x): x is { i: number; ch: number } => x.ch != null);
+		const worst = monthCh.sort((a, b) => a.ch - b.ch)[0];
+		const next = IDUL_FITRI[y + 1];
+		const prepFix = next
+			? `Idul Fitri ${y + 1} diperkirakan ${fdate(next)}: siapkan stok & produksi sebelum ${fdate(addDays(next, -LEBARAN_DAYS))} (awal Bulan -3), terutama untuk ${label(peak(sum(prevFull) ? prevFull.map((v, i) => v + cur.amt[i]) : cur.amt))} yang biasanya paling ramai.`
+			: 'Siapkan stok & produksi Lebaran berikutnya paling lambat 3 bulan sebelum hari raya.';
+		if (ch != null && ch <= LIMIT.lebaranDown)
+			out.masalah.push({
+				lead: `Penjualan menjelang Idul Fitri turun ${p1(Math.abs(ch))} vs ${y - 1}`,
+				text: `(${rp(cA)} vs ${rp(pA)})${worst && worst.ch < 0 ? `; terdalam di ${label(worst.i)} ${signed(worst.ch)}` : ''}.`,
+				fix: [prepFix, 'Bandingkan stok & jumlah model baru menjelang Lebaran kedua tahun (kartu Perbandingan Menjelang Idul Fitri, Per Kategori) untuk melihat apakah turunnya karena barang kurang.']
+			});
+
+		// kategori yang turun menjelang Lebaran
+		const katDown = [...katPrev]
+			.filter(([, a]) => pct(a, pA) >= LIMIT.minShare)
+			.map(([k, a]) => ({ k, prev: a, cur: katCur.get(k) ?? 0, ch: change(katCur.get(k) ?? 0, a)! }))
+			.filter((x) => x.ch <= LIMIT.lebaranKatDown)
+			.sort((a, b) => a.ch - b.ch);
+		if (katDown.length)
+			out.masalah.push({
+				lead: 'Kategori turun menjelang Idul Fitri',
+				text: `— ${katDown.slice(0, 3).map((x) => `${x.k} ${signed(x.ch)} (${rp(x.cur)} vs ${rp(x.prev)})`).join('; ')}.`,
+				fix: [`Untuk Lebaran berikutnya, tambah stok & model baru kategori ${katDown.slice(0, 3).map((x) => x.k).join(', ')} lebih awal; cek design-nya di pivot per Nama Design.`, ...(ch != null && ch <= LIMIT.lebaranDown ? [] : [prepFix])]
+			});
+		else if (next && !(ch != null && ch <= LIMIT.lebaranDown))
+			out.analisa.push({ lead: `Persiapan Idul Fitri ${y + 1}`, text: `— diperkirakan ${fdate(next)}; periode 3 bulan menjelang hari raya mulai ${fdate(addDays(next, -LEBARAN_DAYS))}.` });
+
+		out.catatan.push(
+			`Perbandingan Idul Fitri memakai hari raya ${fdate(lb.lebaran)} & ${fdate(lb.prevLebaran)}: 90 hari sebelumnya dibagi 3 × 30 hari dihitung mundur dari hari raya${partial ? `; tahun ${y} baru ${num(days)} hari, dibanding hari yang sama tahun lalu` : ''}. Tanggal bisa diubah di kartu Perbandingan Menjelang Idul Fitri.`
+		);
 	}
 
 	/** margin laba kotor keseluruhan & per kelompok (kategori / supplier) */

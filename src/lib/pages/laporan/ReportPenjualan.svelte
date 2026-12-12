@@ -2,7 +2,7 @@
 	/**
 	 * Report Penjualan (Toko), Januari–Desember: pivot qty / nilai (Rp) penjualan per Kategori / Department / Nama Design /
 	 * Supplier / Customer / SPG, pivot laba kotor per Kategori, harga jual rata-rata per pcs per Kategori,
-	 * perbandingan qty & Rp per kategori vs tahun lalu, penjualan per SPG/sales per kategori,
+	 * perbandingan qty & Rp per kategori vs tahun lalu, perbandingan 3 bulan menjelang Idul Fitri vs tahun lalu, penjualan per SPG/sales per kategori,
 	 * pembayaran customer per hari / per bulan, dan fast moving per design per 2 minggu.
 	 * Paling bawah: Analisa Otomatis (analisa, permasalahan, solusi, catatan) dari semua data di atas.
 	 * Data diambil sekali di halaman ini lalu dibagikan ke kartu-kartunya.
@@ -13,11 +13,13 @@
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import type { PaymentReport } from '#lib/server/toko-report-pembayaran.ts';
 	import type { FastMovingReport } from '#lib/server/toko-report-fastmoving.ts';
+	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import Select from '#lib/components/ui/Select.svelte';
 	import { lookups } from '#lib/state/lookups.svelte.ts';
 	import ReportShell from './ReportShell.svelte';
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
 	import PerbandinganTahunLalu from './PerbandinganTahunLalu.svelte';
+	import PerbandinganLebaran from './PerbandinganLebaran.svelte';
 	import LaporanPembayaran from './LaporanPembayaran.svelte';
 	import FastMoving from './FastMoving.svelte';
 	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
@@ -83,6 +85,8 @@
 	}
 	const pay = loader<PaymentReport>('pembayaran', 'Laporan pembayaran gagal dimuat');
 	const fast = loader<FastMovingReport>('fastmoving', 'Laporan fast moving gagal dimuat');
+	/** data kartu Perbandingan Menjelang Idul Fitri (dimuat kartunya sendiri karena tanggal hari raya bisa diubah di sana) */
+	let lebaran = $state<LebaranReport | null>(null);
 
 	const years = $derived([...new Set([thisYear, year, ...(data?.years ?? [])])].sort((a, b) => b - a));
 </script>
@@ -121,6 +125,10 @@
 	</div>
 
 	<div class="mt-6">
-		<AnalisaOtomatis scope="penjualan" pivot={data} pay={pay.data} fast={fast.data} loading={loading || pay.loading || fast.loading} {location} />
+		<PerbandinganLebaran {year} {storeId} {location} bind:report={lebaran} />
+	</div>
+
+	<div class="mt-6">
+		<AnalisaOtomatis scope="penjualan" pivot={data} pay={pay.data} fast={fast.data} {lebaran} loading={loading || pay.loading || fast.loading} {location} />
 	</div>
 </ReportShell>
