@@ -4,28 +4,20 @@
  */
 import {
 	ArrowLeftRight,
-	BadgePercent,
 	BookText,
 	Boxes,
 	Building,
-	CalendarCheck,
 	ChartColumn,
 	ClipboardCheck,
-	ClipboardList,
-	HandCoins,
 	KeyRound,
 	Lock,
 	MapPin,
 	Package,
-	PackageCheck,
-	PackageMinus,
 	ReceiptText,
 	Settings,
 	ShoppingCart,
 	Store,
-	Tags,
 	Undo2,
-	UserCheck,
 	Users,
 	Warehouse
 } from '@lucide/svelte';
@@ -82,8 +74,6 @@ export const MENU: MenuNode[] = [
 				slug: 'transaksi',
 				label: 'Transaksi',
 				children: [
-					{ slug: 'terima-barang', label: 'Terima Barang', icon: PackageCheck, page: T.storeReceipt },
-					{ slug: 'retur-barang', label: 'Retur Barang', icon: PackageMinus, page: T.storeReturn },
 					{ slug: 'penjualan', label: 'Penjualan', icon: ShoppingCart, page: T.storeSale },
 					{ slug: 'retur-penjualan', label: 'Retur Penjualan', icon: Undo2, page: T.storeSaleReturn }
 				]
@@ -98,33 +88,6 @@ export const MENU: MenuNode[] = [
 				label: 'Utility',
 				children: [closing('TOKO'), { slug: 'stok-opname', label: 'Stok Opname', icon: ClipboardCheck, page: T.stockOpname }]
 			}
-		]
-	},
-	{
-		slug: 'hr',
-		label: 'HR',
-		icon: Users,
-		description: 'Pegawai, absensi & perizinan',
-		children: [
-			{
-				slug: 'master',
-				label: 'Master',
-				children: [
-					{ slug: 'pegawai', label: 'Pegawai', icon: UserCheck, page: C('pegawai') },
-					{ slug: 'umr', label: 'UMR', icon: BadgePercent, page: M.umr },
-					{ slug: 'tunjangan', label: 'Tunjangan Pegawai', icon: HandCoins, page: M.allowance },
-					{ slug: 'atribut-pegawai', label: 'Atribut Pegawai', icon: Tags, page: C('atribut', { set: 'pegawai' }) }
-				]
-			},
-			{
-				slug: 'transaksi',
-				label: 'Transaksi',
-				children: [
-					{ slug: 'absensi', label: 'Absensi', icon: CalendarCheck, page: T.attendance },
-					{ slug: 'perizinan', label: 'Perizinan', icon: ClipboardList, page: T.leave }
-				]
-			},
-			{ slug: 'report', label: 'Report', children: [{ slug: 'absensi', label: 'Absensi', icon: ChartColumn, page: R('absensi') }] }
 		]
 	},
 	{
