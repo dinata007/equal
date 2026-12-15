@@ -13,13 +13,11 @@ import { EQUAL_TOKO_IDS } from './equal.ts';
 import { brandScope, brandWhere } from './master/service.ts';
 import { senja } from './senja.ts';
 
-export const DIMENSIONS = ['kategori', 'bahan', 'warna', 'size', 'jenis', 'aplikasi', 'gender', 'supplier', 'model'] as const;
+export const DIMENSIONS = ['kategori', 'dept', 'deptShort', 'bahan', 'warna', 'size', 'jenis', 'aplikasi', 'gender', 'supplier', 'model'] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 
 /** [kode, nama, terjual periode ini (pcs), terjual pembanding (pcs), nilai periode ini, stok akhir (pcs), urutan] */
 export type DimRow = [string, string, number, number, number, number, number];
-/** rincian per kategori × atribut: [nama kategori, ...DimRow] */
-export type CrossRow = [string, ...DimRow];
 
 export interface ProduksiData {
 	at: string;
@@ -28,16 +26,20 @@ export interface ProduksiData {
 	/** false bila saldo awal bulan stok belum ada */
 	stockReady: boolean;
 	dims: Record<Dimension, DimRow[]>;
-	/** atribut (selain kategori) dipecah per kategori, untuk tabel dengan kolom Kategori */
-	cross: Record<Exclude<Dimension, 'kategori'>, CrossRow[]>;
+	/**
+	 * data pivot per artikel (atribut produk yang sama digabung): names[dim] = kamus nama atribut,
+	 * facts = deret datar [indeks nama per atribut (urut `keys`)…, terjual pcs, terjual pembanding pcs, nilai terjual, stok pcs] (keys.length + 4 angka per baris)
+	 */
+	pivot: { keys: Dimension[]; names: Record<Dimension, string[]>; facts: number[] };
 	/**
 	 * semua model yang terjual periode ini atau masih ada stoknya:
-	 * [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs, tgl pertama diterima toko, tgl jual terakhir] (YYYY-MM-DD, s.d. akhir periode)
+	 * [kode model, nama, kategori, terjual pcs, nilai terjual, stok pcs, tgl pertama diterima toko, tgl jual terakhir (YYYY-MM-DD, s.d. akhir periode),
+	 *  nama design (M_PRODUK_MODEL.nama), nama pendek]
 	 */
 	models: ModelRow[];
 }
 
-export type ModelRow = [string, string, string, number, number, number, string | null, string | null];
+export type ModelRow = [string, string, string, number, number, number, string | null, string | null, string, string];
 
 const TTL = 5 * 60_000;
 const MIN_FRESH = 15_000;
@@ -103,6 +105,13 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 
 		-- per artikel + atributnya (hanya yang terjual atau masih ada stok)
 		SELECT RTRIM(p.grup_dept) kat, RTRIM(ISNULL(d.nama, '-')) kat_n,
+		       -- department: unik per kategori (M_PRODUK_DEPT2 = grup_dept + dept_id), nama sama dengan Report Penjualan
+		       RTRIM(p.grup_dept) + '|' + RTRIM(ISNULL(p.dept_id, '')) dpt, LTRIM(RTRIM(COALESCE(d2.nama, NULLIF(RTRIM(p.dept_id), ''), '-'))) dpt_n,
+		       -- nama pendek department (kode kelompok, mis. ALT): dijumlah tersendiri per kategori
+		       RTRIM(p.grup_dept) + '|' + LTRIM(RTRIM(ISNULL(d2.nama_pendek, ''))) dnp, COALESCE(NULLIF(LTRIM(RTRIM(d2.nama_pendek)), ''), '-') dnp_n,
+		       RTRIM(ISNULL(d.nama, '-')) + ' › ' + COALESCE(NULLIF(LTRIM(RTRIM(d2.nama_pendek)), ''), '-') dnp_kn,
+		       -- nama department sama bisa ada di beberapa kategori: di ringkasan ditulis "Kategori › Department"
+		       RTRIM(ISNULL(d.nama, '-')) + ' › ' + LTRIM(RTRIM(COALESCE(d2.nama, NULLIF(RTRIM(p.dept_id), ''), '-'))) dpt_kn,
 		       RTRIM(p.bahan_id) bhn, RTRIM(ISNULL(bh.nama, '-')) bhn_n,
 		       RTRIM(p.warna_id) wrn, RTRIM(ISNULL(w.nama, '-')) wrn_n,
 		       RTRIM(p.size_id) sz, RTRIM(ISNULL(sz.nama, '-')) sz_n, ISNULL(sz.urut, 999) sz_u,
@@ -114,6 +123,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(m.supp_id), ''), 'Tanpa supplier')) sup_n,
 		       RTRIM(p.model_id) mdl,
 		       RTRIM(COALESCE(NULLIF(RTRIM(m.model_id_lama), ''), NULLIF(RTRIM(m.model_produk), ''), m.nama, p.model_id)) mdl_n,
+		       RTRIM(ISNULL(m.nama, '')) mdl_nama, RTRIM(ISNULL(m.nama_pendek, '')) mdl_np,
 		       SUM(ISNULL(s.qty_cur, 0)) qty_cur, SUM(ISNULL(s.qty_prev, 0)) qty_prev, SUM(ISNULL(s.amt_cur, 0)) amt_cur, SUM(ISNULL(k.qty, 0)) stock,
 		       CONVERT(char(10), MIN(dt.tgl_terima), 23) tgl_terima, CONVERT(char(10), MAX(dt.tgl_jual), 23) tgl_jual
 		FROM M_PRODUK p
@@ -121,6 +131,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		LEFT JOIN #stock k ON k.produk_id = p.produk_id
 		LEFT JOIN #dates dt ON dt.produk_id = p.produk_id
 		LEFT JOIN M_PRODUK_DEPT d ON d.grup_dept = p.grup_dept
+		LEFT JOIN M_PRODUK_DEPT2 d2 ON d2.grup_dept = p.grup_dept AND d2.dept_id = p.dept_id
 		LEFT JOIN M_PRODUK_BAHAN bh ON bh.bahan_id = p.bahan_id
 		LEFT JOIN M_PRODUK_WARNA w ON w.warna_id = p.warna_id
 		LEFT JOIN M_PRODUK_SIZE sz ON sz.size_id = p.size_id
@@ -131,8 +142,8 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		-- master supplier dikelola di Senja (kode supplier unik per brand)
 		LEFT JOIN ${senja('M_SUPPLIER')} sp ON RTRIM(sp.supp_id) = COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(m.supp_id)) AND RTRIM(sp.brand_id) = RTRIM(p.brand_id)
 		WHERE ${brand} AND (s.produk_id IS NOT NULL OR ISNULL(k.qty, 0) <> 0)
-		GROUP BY p.grup_dept, d.nama, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama, p.supp_id, m.supp_id, sp.nama,
-		         p.model_id, m.model_id_lama, m.model_produk, m.nama;
+		GROUP BY p.grup_dept, d.nama, p.dept_id, d2.nama, d2.nama_pendek, p.bahan_id, bh.nama, p.warna_id, w.nama, p.size_id, sz.nama, sz.urut, p.jenis_id, j.nama, p.aps_id, ap.nama, p.gender_id, g.nama, p.supp_id, m.supp_id, sp.nama,
+		         p.model_id, m.model_id_lama, m.model_produk, m.nama, m.nama_pendek;
 
 		-- penerimaan pertama di toko EQUALTREV (umur produk), hanya untuk model yang terjual / masih berstok di atas
 		SELECT DISTINCT p.model_id INTO #mdl FROM M_PRODUK p
@@ -148,6 +159,8 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 
 	const keys: Record<Dimension, [string, string, string?]> = {
 		kategori: ['kat', 'kat_n'],
+		dept: ['dpt', 'dpt_kn'],
+		deptShort: ['dnp', 'dnp_kn'],
 		bahan: ['bhn', 'bhn_n'],
 		warna: ['wrn', 'wrn_n'],
 		size: ['sz', 'sz_n', 'sz_u'],
@@ -175,31 +188,29 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		if (dim === 'model') list = list.filter((x) => x[2] > 0).sort((a, b) => b[2] - a[2]).slice(0, 30);
 		dims[dim] = list;
 	}
-	const cross = {} as ProduksiData['cross'];
-	for (const dim of DIMENSIONS) {
-		if (dim === 'kategori') continue;
-		const [k, n, u] = keys[dim];
-		const m = new Map<string, CrossRow>();
-		for (const x of rows) {
-			const kat = String(x.kat_n ?? '-').trim() || '-';
-			const id = String(x[k] ?? '').trim() || '-';
-			const key = `${String(x.kat ?? '').trim()}|${id}`;
-			const row = m.get(key) ?? [kat, id, String(x[n] ?? '-').trim() || '-', 0, 0, 0, 0, u ? Number(x[u]) || 999 : 0];
-			row[3] += +x.qty_cur || 0;
-			row[4] += +x.qty_prev || 0;
-			row[5] += Math.round(+x.amt_cur || 0);
-			row[6] += +x.stock || 0;
-			m.set(key, row);
+	// pivot: nama atribut apa adanya (department & nama pendek tanpa awalan kategori, kategori jadi kolom sendiri)
+	const pivotName: Record<Dimension, string> = { ...Object.fromEntries(DIMENSIONS.map((d) => [d, keys[d][1]])), dept: 'dpt_n', deptShort: 'dnp_n' } as Record<Dimension, string>;
+	const names = Object.fromEntries(DIMENSIONS.map((d) => [d, [] as string[]])) as Record<Dimension, string[]>;
+	const index = Object.fromEntries(DIMENSIONS.map((d) => [d, new Map<string, number>()])) as Record<Dimension, Map<string, number>>;
+	const facts: number[] = [];
+	for (const x of rows) {
+		const sold = +x.qty_cur || 0;
+		const prev = +x.qty_prev || 0;
+		const stock = +x.stock || 0;
+		if (!sold && !prev && !stock) continue;
+		for (const d of DIMENSIONS) {
+			const n = String(x[pivotName[d]] ?? '-').trim() || '-';
+			let i = index[d].get(n);
+			if (i == null) index[d].set(n, (i = names[d].push(n) - 1));
+			facts.push(i);
 		}
-		let list = [...m.values()].filter((x) => x[3] || x[4] || x[6]);
-		if (dim === 'model') list = list.filter((x) => x[3] > 0).sort((a, b) => b[3] - a[3]).slice(0, 30);
-		cross[dim] = list;
+		facts.push(sold, prev, Math.round(+x.amt_cur || 0), stock);
 	}
 	const byModel = new Map<string, ModelRow>();
 	for (const x of rows) {
 		const id = String(x.mdl ?? '').trim();
 		if (!id) continue;
-		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0, null, null];
+		const m = byModel.get(id) ?? [id, String(x.mdl_n ?? id).trim(), String(x.kat_n ?? '-').trim(), 0, 0, 0, null, null, String(x.mdl_nama ?? '').trim(), String(x.mdl_np ?? '').trim()];
 		m[3] += +x.qty_cur || 0;
 		m[4] += Math.round(+x.amt_cur || 0);
 		m[5] += +x.stock || 0;
@@ -211,7 +222,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		byModel.set(id, m);
 	}
 	const models = [...byModel.values()].filter((m) => m[3] > 0 || m[5] > 0);
-	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, cross, models };
+	return { at: new Date().toISOString(), stockDate: to, stockReady: !!readyRows[0]?.ready, dims, pivot: { keys: [...DIMENSIONS], names, facts }, models };
 }
 
 export async function produksi(user: SessionUser, q: URLSearchParams): Promise<ProduksiData> {

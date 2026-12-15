@@ -21,7 +21,9 @@
 		titles,
 		fmt,
 		height = 280,
-		ariaLabel
+		ariaLabel,
+		allLabels = false,
+		showTotal = true
 	}: {
 		series: LineSeries[];
 		/** label sumbu X per titik */
@@ -31,12 +33,20 @@
 		fmt: (v: number) => string;
 		height?: number;
 		ariaLabel: string;
+		/** tampilkan semua label sumbu X; bila rapat, grafik melebar & bisa digeser */
+		allLabels?: boolean;
+		/** baris Total di tooltip (matikan bila seri tidak bisa dijumlah) */
+		showTotal?: boolean;
 	} = $props();
 
-	let w = $state(640);
+	/** lebar area terlihat; dengan allLabels grafik bisa lebih lebar (digeser) */
+	let vw = $state(640);
 	let hover = $state<number | null>(null);
 	const n = $derived(labels.length);
 	const pad = { l: 46, r: 14, t: 14, b: 28 };
+	/** jarak minimal antar titik agar semua label muat */
+	const MIN_STEP = 22;
+	const w = $derived(allLabels ? Math.max(vw, pad.l + pad.r + Math.max(1, n - 1) * MIN_STEP) : vw);
 	const iw = $derived(Math.max(10, w - pad.l - pad.r));
 	const ih = $derived(height - pad.t - pad.b);
 	const max = $derived(Math.max(1, ...series.flatMap((s) => s.values)));
@@ -81,10 +91,11 @@
 	const tipLeft = $derived(hover === null ? 0 : x(hover) > w / 2 ? x(hover) - 12 : x(hover) + 12);
 </script>
 
-<div class="relative w-full min-w-0" bind:clientWidth={w}>
+<div class="w-full min-w-0 {allLabels ? 'overflow-x-auto' : ''}" bind:clientWidth={vw}>
+<div class="relative" style="width:{w}px">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<svg
-		class="block touch-pan-y outline-none"
+		class="block outline-none {w > vw ? 'touch-pan-x touch-pan-y' : 'touch-pan-y'}"
 		width={w}
 		{height}
 		role="img"
@@ -101,7 +112,7 @@
 			<text x={pad.l - 10} y={y(t)} dy="0.32em" text-anchor="end" class="fill-stone-400 text-[10px] tabular-nums">{compact(t)}</text>
 		{/each}
 		{#each labels as l, i (i)}
-			{#if (i % labelEvery === 0 && n - 1 - i >= labelEvery / 2) || i === n - 1}
+			{#if allLabels || (i % labelEvery === 0 && n - 1 - i >= labelEvery / 2) || i === n - 1}
 				<text x={x(i)} y={height - 8} text-anchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'} class="fill-stone-400 text-[10px]">{l}</text>
 			{/if}
 		{/each}
@@ -134,7 +145,7 @@
 					</li>
 				{/each}
 			</ul>
-			{#if series.length > 1}
+			{#if showTotal && series.length > 1}
 				<p class="mt-1.5 flex justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
 					<span class="text-stone-500">Total</span>
 					<span class="font-semibold tabular-nums">{fmt(readout.reduce((a, r) => a + r.v, 0))}</span>
@@ -142,4 +153,5 @@
 			{/if}
 		</div>
 	{/if}
+</div>
 </div>
