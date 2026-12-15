@@ -83,7 +83,8 @@ async function run(y: number, m: number, scope: string[] | null): Promise<StokBu
 		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
 		WHERE ${brand}
 		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), x.d
-		HAVING SUM(x.masuk) <> 0 OR SUM(x.jual) <> 0 OR SUM(x.net) <> 0;
+		-- nilai ikut dicek: qty bersih 0 bisa bernilai ≠ 0 (artikel masuk & keluar beda harga)
+		HAVING SUM(x.masuk) <> 0 OR SUM(x.jual) <> 0 OR SUM(x.net) <> 0 OR SUM(x.net * ISNULL(p.hjual, 0)) <> 0;
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM #aw) THEN 1 ELSE 0 END ready;
 		DROP TABLE #mv; DROP TABLE #aw;`);
 	const [recs, readyRows] = r.recordsets as unknown as [Record<string, any>[], { ready: number }[]];

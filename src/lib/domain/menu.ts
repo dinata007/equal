@@ -66,7 +66,7 @@ export const MENU: MenuNode[] = [
 				slug: 'master',
 				label: 'Master',
 				children: [
-					{ slug: 'toko', label: 'Toko', icon: Store, page: M.store },
+					// master Toko dihapus dari menu (data toko tetap dipakai sebagai pilihan lewat lookup)
 					{ slug: 'customer', label: 'Customer', icon: Users, page: M.customer }
 				]
 			},
