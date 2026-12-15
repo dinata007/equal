@@ -139,6 +139,8 @@ export interface MasterDef {
 	copyable?: boolean;
 	/** hanya bisa dilihat & dipilih (dikelola aplikasi lain, mis. Senja): tanpa tambah/ubah/hapus/aktif-nonaktif */
 	readOnly?: boolean;
+	/** tanpa tombol Tambah / Salin jadi baru (data lama tetap bisa diubah & dihapus); server juga menolak data baru */
+	noCreate?: boolean;
 	/** isian turunan: dipanggil setelah pengguna mengubah `key` (mis. hitung harga per satuan) */
 	derive?: (form: Record<string, any>, key: string) => void;
 }

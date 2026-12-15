@@ -34,6 +34,8 @@ export const supplier: MasterDef = {
 export const store: MasterDef = {
 	kind: 'master',
 	resource: 'toko',
+	// toko baru tidak ditambah dari Equal
+	noCreate: true,
 	codeField: 'toko_id',
 	nameField: 'nama',
 	activeField: 'flag_aktif',
@@ -54,6 +56,8 @@ export const store: MasterDef = {
 export const customer: MasterDef = {
 	kind: 'master',
 	resource: 'customer',
+	// customer baru tidak ditambah dari Equal
+	noCreate: true,
 	codeField: 'cust_id',
 	nameField: 'nama',
 	activeField: 'flag_aktif',
