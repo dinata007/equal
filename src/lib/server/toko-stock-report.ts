@@ -1,7 +1,7 @@
 import type { SessionUser } from '#lib/domain/types.ts';
 import { AuthError } from './auth/users.ts';
 import { request, sql } from './db.ts';
-import { EQUAL_TOKO_IDS } from './equal.ts';
+import { EQUAL_TOKO_IDS, TOKO_PARAHYANGAN } from './equal.ts';
 import { brandScope, brandWhere } from './master/service.ts';
 
 export interface TokoStockRow {
@@ -14,6 +14,12 @@ export interface TokoStockRow {
 	in: number;
 	out: number;
 	close: number;
+	/** atribut produk untuk pivot: kategori (M_PRODUK_DEPT), department (M_PRODUK_DEPT2), bahan, warna, size */
+	kat: string;
+	dept: string;
+	bahan: string;
+	warna: string;
+	size: string;
 }
 
 export interface TokoStockMutation {
@@ -58,9 +64,10 @@ const MOVEMENT_QTY = `CASE
 	ELSE 0
 END`;
 
-export async function tokoStockMutation(user: SessionUser, from: unknown, to: unknown, store: unknown, onlyMoving: boolean): Promise<TokoStockMutation> {
+/** Mutasi Stok Toko: hanya toko EQUALTREV Parahyangan (T002); pilihan toko dari halaman diabaikan */
+export async function tokoStockMutation(user: SessionUser, from: unknown, to: unknown, _store: unknown, onlyMoving: boolean): Promise<TokoStockMutation> {
 	const p = reportParams(user, from, to);
-	const storeId = storeValue(store);
+	const storeId = TOKO_PARAHYANGAN;
 	const req = await request();
 	req.input('pf', sql.Date, p.from);
 	req.input('pt', sql.Date, p.to);
@@ -102,10 +109,20 @@ export async function tokoStockMutation(user: SessionUser, from: unknown, to: un
 		       CAST('pcs' AS varchar(10)) unit, ISNULL(p.hjual, 0) price,
 		       ISNULL(o.qty, 0) + ISNULL(m.before_qty, 0) [open],
 		       ISNULL(m.in_qty, 0) [in], ISNULL(m.out_qty, 0) [out],
-		       ISNULL(o.qty, 0) + ISNULL(m.before_qty, 0) + ISNULL(m.in_qty, 0) - ISNULL(m.out_qty, 0) [close]
+		       ISNULL(o.qty, 0) + ISNULL(m.before_qty, 0) + ISNULL(m.in_qty, 0) - ISNULL(m.out_qty, 0) [close],
+		       RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat,
+		       LTRIM(RTRIM(COALESCE(d2.nama, NULLIF(RTRIM(p.dept_id), ''), '-'))) dept,
+		       LTRIM(RTRIM(COALESCE(bh.nama, NULLIF(RTRIM(p.bahan_id), ''), '-'))) bahan,
+		       LTRIM(RTRIM(COALESCE(w.nama, NULLIF(RTRIM(p.warna_id), ''), '-'))) warna,
+		       LTRIM(RTRIM(COALESCE(sz.nama, NULLIF(RTRIM(p.size_id), ''), '-'))) size
 		FROM M_PRODUK p
 		LEFT JOIN Opening o ON o.produk_id = p.produk_id
 		LEFT JOIN Movement m ON m.produk_id = p.produk_id
+		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
+		LEFT JOIN M_PRODUK_DEPT2 d2 ON d2.grup_dept = p.grup_dept AND d2.dept_id = p.dept_id
+		LEFT JOIN M_PRODUK_BAHAN bh ON bh.bahan_id = p.bahan_id
+		LEFT JOIN M_PRODUK_WARNA w ON w.warna_id = p.warna_id
+		LEFT JOIN M_PRODUK_SIZE sz ON sz.size_id = p.size_id
 		WHERE ${brand}
 		  AND (ISNULL(o.qty, 0) <> 0 OR ISNULL(m.before_qty, 0) <> 0 OR ISNULL(m.in_qty, 0) <> 0 OR ISNULL(m.out_qty, 0) <> 0)
 		  AND (@moving = 0 OR ISNULL(m.in_qty, 0) <> 0 OR ISNULL(m.out_qty, 0) <> 0)
@@ -122,7 +139,12 @@ export async function tokoStockMutation(user: SessionUser, from: unknown, to: un
 			open: +r.open || 0,
 			in: +r.in || 0,
 			out: +r.out || 0,
-			close: +r.close || 0
+			close: +r.close || 0,
+			kat: String(r.kat ?? '-').trim() || '-',
+			dept: String(r.dept ?? '-').trim() || '-',
+			bahan: String(r.bahan ?? '-').trim() || '-',
+			warna: String(r.warna ?? '-').trim() || '-',
+			size: String(r.size ?? '-').trim() || '-'
 		}))
 	};
 }

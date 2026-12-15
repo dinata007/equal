@@ -1,11 +1,14 @@
 <script lang="ts">
 	/**
 	 * Kartu Analisa Persiapan Produksi (Dashboard, di bawah Produk Terlaris): dari penjualan periode yang dipilih
-	 * dan stok toko akhir periode, per kategori / bahan / warna / size / jenis / aplikasi / supplier / model.
+	 * dan stok toko akhir periode. Rincian berupa pivot: baris dirangkum menurut atribut yang dipilih (kategori, department,
+	 * nama pendek department, bahan, warna, size, jenis, aplikasi, gender, supplier, model), boleh lebih dari satu.
 	 * Kebutuhan 30 hari = rata-rata terjual per hari × 30 + cadangan 10%; saran produksi = kebutuhan − stok.
 	 */
 	import { Factory, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
-	import type { CrossRow, DimRow, ProduksiData } from '#lib/server/produksi.ts';
+	import DataTable from '#lib/components/data/DataTable.svelte';
+	import type { Col } from '#lib/components/data/types.ts';
+	import type { Dimension, DimRow, ProduksiData } from '#lib/server/produksi.ts';
 	import { date as fdate, num } from '#lib/util/format.ts';
 
 	/** data dimuat Dashboard (loadProduksi) dan dipakai bersama daftar produk terlaris / tidak terlaris */
@@ -46,34 +49,67 @@
 		});
 	}
 
-	/** tab tabel rincian; kolom Kategori selalu tampil di depan */
-	const TABS = [
+	/** atribut untuk ringkasan (dari data.dims server) */
+	const DIMS = ['kategori', 'dept', 'deptShort', 'bahan', 'warna', 'size', 'supplier', 'model'] as const;
+	const dims = $derived(data ? (Object.fromEntries(DIMS.map((k) => [k, items(data!.dims[k] ?? [])])) as Record<(typeof DIMS)[number], Item[]>) : null);
+
+	/* ---------------- pivot rincian (seperti pivot Report Penjualan) ---------------- */
+	const BARIS: { k: Dimension; l: string }[] = [
+		{ k: 'kategori', l: 'Kategori' },
+		{ k: 'dept', l: 'Department' },
+		{ k: 'deptShort', l: 'Nama Pendek Dept' },
 		{ k: 'bahan', l: 'Bahan' },
 		{ k: 'warna', l: 'Warna' },
 		{ k: 'size', l: 'Size' },
 		{ k: 'jenis', l: 'Jenis' },
 		{ k: 'aplikasi', l: 'Aplikasi' },
+		{ k: 'gender', l: 'Gender' },
 		{ k: 'supplier', l: 'Supplier' },
 		{ k: 'model', l: 'Model' }
-	] as const;
-	type Tab = (typeof TABS)[number]['k'];
-	let tab = $state<Tab>('bahan');
-	let showAll = $state(false);
+	];
+	let active = $state<Partial<Record<Dimension, boolean>>>({ kategori: true, dept: true });
+	const baris = $derived(BARIS.filter((b) => active[b.k]));
+	const barisKey = $derived(baris.map((b) => b.k).join(','));
+	function toggle(k: Dimension) {
+		// minimal satu kolom baris tetap aktif
+		if (active[k] && baris.length === 1) return;
+		active[k] = !active[k];
+	}
 
-	/** per atribut (termasuk kategori), untuk ringkasan */
-	const DIMS = ['kategori', ...TABS.map((t) => t.k)] as const;
-	const dims = $derived(data ? (Object.fromEntries(DIMS.map((k) => [k, items(data!.dims[k])])) as Record<(typeof DIMS)[number], Item[]>) : null);
-	/** tabel: per kategori × atribut tab terpilih */
-	const crossItems = (rows: CrossRow[]): Item[] => items(rows.map((r) => r.slice(1) as DimRow)).map((x, i) => ({ ...x, id: `${rows[i][0]}|${x.id}`, kat: rows[i][0] }));
-	const rows = $derived.by(() => {
-		if (!data || !dims) return [];
-		const list = crossItems(data.cross?.[tab] ?? []);
-		// size: per kategori lalu urutan ukuran; lainnya: saran produksi terbesar, lalu paling laku
-		if (tab === 'size') list.sort((a, b) => (a.kat ?? '').localeCompare(b.kat ?? '') || a.order - b.order || a.name.localeCompare(b.name));
-		else list.sort((a, b) => b.saran - a.saran || b.sold - a.sold);
-		return list;
+	type PivotRow = Item & { labels: string[] };
+	/** rangkum data per artikel menurut kolom baris yang aktif; saran produksi dihitung per baris hasil rangkuman */
+	const rows = $derived.by<PivotRow[]>(() => {
+		const pv = data?.pivot;
+		if (!pv) return [];
+		const stride = pv.keys.length + 4;
+		const use = baris.map((b) => [b.k, pv.keys.indexOf(b.k)] as const).filter(([, j]) => j >= 0);
+		const groups = new Map<string, { labels: string[]; row: DimRow }>();
+		for (let i = 0; i < pv.facts.length; i += stride) {
+			const labels = use.map(([k, j]) => pv.names[k][pv.facts[i + j]] ?? '-');
+			const key = labels.join('\x1f');
+			let g = groups.get(key);
+			if (!g) groups.set(key, (g = { labels, row: [key, labels.join(' › '), 0, 0, 0, 0, 0] }));
+			const f = i + pv.keys.length;
+			g.row[2] += pv.facts[f];
+			g.row[3] += pv.facts[f + 1];
+			g.row[4] += pv.facts[f + 2];
+			g.row[5] += pv.facts[f + 3];
+		}
+		const list = [...groups.values()];
+		return items(list.map((g) => g.row)).map((x, i) => ({ ...x, labels: list[i].labels }));
 	});
-	const visible = $derived(showAll ? rows : rows.slice(0, 10));
+	const totalSaran = $derived(rows.reduce((t, x) => t + x.saran, 0));
+	/** kolom: atribut baris aktif lalu angka; tiap kolom bisa difilter & diurutkan (DataTable) */
+	const columns = $derived<Col<PivotRow>[]>([
+		...baris.map((b, i): Col<PivotRow> => ({ key: b.k, label: b.l, value: (x) => x.labels[i], class: i === baris.length - 1 ? 'font-medium' : undefined })),
+		{ key: 'sold', label: 'Terjual', align: 'right', value: (x) => x.sold, format: num, sum: true },
+		{ key: 'share', label: 'Porsi', align: 'right', value: (x) => x.share, format: (v) => pct(v) },
+		{ key: 'growth', label: 'Tren', align: 'right', value: (x) => x.growth ?? '', cell: growthCell },
+		{ key: 'stock', label: 'Stok', align: 'right', value: (x) => x.stock, format: num, sum: true },
+		{ key: 'cover', label: 'Cukup (hari)', align: 'right', value: (x) => (x.cover == null ? '' : Math.round(x.cover)), cell: coverCell },
+		{ key: 'saran', label: 'Saran produksi', align: 'right', value: (x) => x.saran, cell: saranCell, sum: true, class: 'font-semibold' }
+	]);
+	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 
 	const pct = (v: number) => `${num(Math.round(v * 10) / 10)}%`;
 	const top = (xs: Item[], n = 3) => xs.filter((x) => x.saran > 0).sort((a, b) => b.saran - a.saran).slice(0, n);
@@ -96,6 +132,10 @@
 		});
 		const k = top(kat);
 		if (k.length) out.push({ tone: 'up', lead: 'Prioritas kategori:', text: names(k) + '.' });
+		const dp = top(dims.dept);
+		if (dp.length) out.push({ tone: 'up', lead: 'Prioritas department:', text: names(dp) + '.' });
+		const dn = top(dims.deptShort.filter((x) => !x.name.endsWith('› -')));
+		if (dn.length) out.push({ tone: 'up', lead: 'Prioritas nama pendek dept:', text: names(dn) + '.' });
 		const b = top(dims.bahan);
 		if (b.length) out.push({ tone: 'up', lead: 'Siapkan bahan:', text: names(b) + '.' });
 		const w = top(dims.warna);
@@ -111,7 +151,7 @@
 				lead: `${num(habis.length)} model terlaris stoknya habis:`,
 				text: habis.slice(0, 4).map((x) => x.name).join(', ') + (habis.length > 4 ? `, +${habis.length - 4} lagi` : '') + ' — layak diproduksi ulang.'
 			});
-		const naik = [...kat, ...dims.bahan].filter((x) => x.growth != null && x.growth >= 30 && x.share >= 5).sort((a, c) => c.growth! - a.growth!).slice(0, 3);
+		const naik = [...kat, ...dims.dept, ...dims.bahan].filter((x) => x.growth != null && x.growth >= 30 && x.share >= 5).sort((a, c) => c.growth! - a.growth!).slice(0, 3);
 		if (naik.length) out.push({ tone: 'up', lead: 'Permintaan naik:', text: naik.map((x) => `${x.name} (+${pct(x.growth!)})`).join(', ') + ` vs ${prevLabel.toLowerCase()}.` });
 		const tahan = [...kat, ...dims.bahan, ...dims.warna].filter((x) => x.cover != null && x.cover > 90 && x.stock > 0).sort((a, c) => c.stock - a.stock).slice(0, 3);
 		const mati = kat.filter((x) => x.sold <= 0 && x.stock > 0).sort((a, c) => c.stock - a.stock);
@@ -124,6 +164,20 @@
 		return out;
 	});
 </script>
+
+{#snippet growthCell(x: PivotRow)}
+	{#if x.growth == null}<span class="text-stone-300 dark:text-stone-600">—</span>
+	{:else}<span class="inline-flex items-center gap-0.5 {x.growth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
+			{#if x.growth >= 0}<TrendingUp class="size-3" />{:else}<TrendingDown class="size-3" />{/if}{pct(Math.abs(x.growth))}
+		</span>{/if}
+{/snippet}
+{#snippet coverCell(x: PivotRow)}
+	{#if x.cover == null}<span class="text-stone-300 dark:text-stone-600">—</span>
+	{:else}<span class={x.cover < 14 ? 'font-medium text-rose-600 dark:text-rose-400' : x.cover > 90 ? 'text-amber-600 dark:text-amber-400' : ''}>±{num(Math.round(x.cover))}</span>{/if}
+{/snippet}
+{#snippet saranCell(x: PivotRow)}
+	{#if x.saran > 0}<span class="font-semibold text-stone-900 dark:text-stone-100">{num(x.saran)} pcs</span>{:else}<span class="text-xs text-stone-400">cukup</span>{/if}
+{/snippet}
 
 <section class="card min-w-0 p-4 sm:p-5 xl:col-span-12">
 	<div class="mb-3 flex flex-wrap items-start justify-between gap-3">
@@ -157,62 +211,41 @@
 			{/each}
 		</ul>
 
-		<!-- rincian per atribut -->
-		<div class="scroll-tabs -mx-1 mb-3 flex gap-1 overflow-x-auto px-1" role="tablist" aria-label="Rincian per atribut produk">
-			{#each TABS as t (t.k)}
-				<button
-					type="button"
-					role="tab"
-					aria-selected={tab === t.k}
-					class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition {tab === t.k ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-600 hover:text-stone-900 dark:bg-stone-800 dark:text-stone-300 dark:hover:text-stone-100'}"
-					onclick={() => ((tab = t.k), (showAll = false))}>{t.l}</button
-				>
-			{/each}
+		<!-- rincian: pivot -->
+		<div class="-mx-4 border-t border-stone-100 sm:-mx-5 dark:border-stone-800">
+			<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+				<div>
+					<h3 class="text-sm font-semibold">Pivot Saran Produksi</h3>
+					<p class="text-xs text-stone-500">{num(rows.length)} baris · saran produksi ±{num(totalSaran)} pcs</p>
+				</div>
+				<div class="no-print flex flex-wrap items-center gap-2">
+					<span class="text-xs text-stone-500">Baris:</span>
+					<div class="inline-flex flex-wrap rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Kolom baris pivot">
+						{#each BARIS as b (b.k)}
+							<button type="button" class={segCls(!!active[b.k])} aria-pressed={!!active[b.k]} onclick={() => toggle(b.k)}>{b.l}</button>
+						{/each}
+					</div>
+				</div>
+			</div>
+			<!-- kolom berubah saat pilihan baris berubah → tabel dibuat ulang -->
+			{#key barisKey}
+				<DataTable
+					id="dashboard:persiapan-produksi:{barisKey}"
+					{rows}
+					{columns}
+					freeze={baris.length}
+					selectable={false}
+					rowKey={(x) => x.id}
+					initialSort={{ key: 'saran', dir: -1 }}
+					pageSize={10}
+					searchPlaceholder="Cari {baris.map((b) => b.l.toLowerCase()).join(', ')}…"
+					exportName="Persiapan Produksi per {baris.map((b) => b.l).join(' + ')} {periodText}"
+					empty="Belum ada data"
+				/>
+			{/key}
 		</div>
-
-		<div class="overflow-x-auto">
-			<table class="table-erp min-w-[760px]">
-				<thead>
-					<tr>
-						<th>Kategori</th>
-						<th>{TABS.find((t) => t.k === tab)?.l}</th>
-						<th class="text-right">Terjual</th>
-						<th class="text-right">Tren</th>
-						<th class="text-right">Stok</th>
-						<th class="text-right">Cukup</th>
-						<th class="text-right">Saran produksi</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each visible as x (x.id)}
-						<tr>
-							<td class="max-w-40 truncate text-stone-500 dark:text-stone-400" title={x.kat}>{x.kat}</td>
-							<td class="max-w-56 truncate font-medium" title={x.name}>{x.name}</td>
-							<td class="num whitespace-nowrap">{num(x.sold)} <span class="text-xs text-stone-400">{pct(x.share)}</span></td>
-							<td class="num whitespace-nowrap">
-								{#if x.growth == null}<span class="text-stone-300 dark:text-stone-600">—</span>
-								{:else}<span class="inline-flex items-center gap-0.5 {x.growth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}">
-										{#if x.growth >= 0}<TrendingUp class="size-3" />{:else}<TrendingDown class="size-3" />{/if}{pct(Math.abs(x.growth))}
-									</span>{/if}
-							</td>
-							<td class="num {x.stock < 0 ? 'text-rose-600 dark:text-rose-400' : ''}">{num(x.stock)}</td>
-							<td class="num whitespace-nowrap">
-								{#if x.cover == null}<span class="text-stone-300 dark:text-stone-600">—</span>
-								{:else}<span class={x.cover < 14 ? 'font-medium text-rose-600 dark:text-rose-400' : x.cover > 90 ? 'text-amber-600 dark:text-amber-400' : ''}>±{num(Math.round(x.cover))} hari</span>{/if}
-							</td>
-							<td class="num">
-								{#if x.saran > 0}<span class="font-semibold text-stone-900 dark:text-stone-100">{num(x.saran)} pcs</span>{:else}<span class="text-xs text-stone-400">cukup</span>{/if}
-							</td>
-						</tr>
-					{:else}
-						<tr><td colspan="7" class="py-6 text-center text-stone-400">Belum ada data</td></tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-		<div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
-			<span>Terjual = qty terjual periode ini (persen = porsi). Tren = vs {prevLabel.toLowerCase()}. Stok = stok toko akhir periode. Cukup = stok ÷ rata-rata terjual per hari (hari). Saran produksi = rata-rata terjual per hari × {HORIZON} + cadangan 10% − stok.{tab === 'model' ? ' Model: 30 terlaris.' : ''}</span>
-			{#if rows.length > 10}<button type="button" class="btn btn-ghost btn-sm" onclick={() => (showAll = !showAll)}>{showAll ? 'Tampilkan 10 teratas' : `Tampilkan semua (${num(rows.length)})`}</button>{/if}
-		</div>
+		<p class="mt-2 text-[11px] leading-snug text-stone-400">
+			Klik tombol Baris untuk merangkum per kolom yang dipilih (boleh lebih dari satu); filter per kolom ada di judul tabel. Terjual = qty terjual periode ini; Porsi = bagian dari total terjual. Tren = vs {prevLabel.toLowerCase()}. Stok = stok toko akhir periode. Cukup = stok ÷ rata-rata terjual per hari (hari). Saran produksi = rata-rata terjual per hari × {HORIZON} + cadangan 10% − stok, dihitung per baris; "cukup" = tidak perlu produksi.
+		</p>
 	{/if}
 </section>

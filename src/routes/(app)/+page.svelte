@@ -3,6 +3,7 @@
 	import { BadgeDollarSign, ChevronRight, CircleCheck, ImageOff, Lightbulb, ReceiptText, RotateCcw, Sparkles, TrendingDown, TrendingUp, TriangleAlert } from '@lucide/svelte';
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
+	import MasukJualStok from '#lib/pages/beranda/MasukJualStok.svelte';
 	import PersiapanProduksi from '#lib/pages/beranda/PersiapanProduksi.svelte';
 	import { loadProduksi } from '#lib/pages/beranda/produksi.ts';
 	import type { ProduksiData } from '#lib/server/produksi.ts';
@@ -265,35 +266,47 @@
 				const stock = produksi ? (info?.[5] ?? 0) : null;
 				const terima = info?.[6] ?? null;
 				const lastSale = info?.[7] ?? null;
-				return { name, ...r, model, stock, terima, lastSale, life: lifeOf(terima, lastSale) };
+				return { name, ...r, model, stock, terima, lastSale, life: lifeOf(terima, lastSale), design: info?.[8] ?? '', short: info?.[9] ?? '' };
 			})
 			.filter((r) => r[prodSort] > 0)
 			.sort((a, b) => b[prodSort] - a[prodSort]);
 	});
-	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; terima: string | null; lastSale: string | null; life: number | null; bar: number };
+	type ProdRow = { name: string; cat: string; qty: number; amount: number; model: string; stock: number | null; terima: string | null; lastSale: string | null; life: number | null; design: string; short: string; bar: number };
 	const withBar = (rows: (typeof soldProducts)[number][]): ProdRow[] => {
 		const max = Math.max(1, ...rows.map((r) => r[prodSort]));
 		return rows.map((r) => ({ ...r, bar: (r[prodSort] / max) * 100 }));
 	};
 	const PROD_LIMIT = 50;
-	/** 50 terlaris */
-	const topProducts = $derived(withBar(soldProducts.slice(0, PROD_LIMIT)));
+	let prodTab = $state<'top' | 'bottom'>('top');
+	/* tab kategori di kartu produk: '' = semua; kategori yang tidak ada di daftar dianggap semua */
+	let prodKatSel = $state('');
+	/** pilihan tab kategori: kategori yang ada di daftar terlaris / tidak terlaris, urut penjualan / stok terbesar */
+	const prodKats = $derived.by(() => {
+		const m = new Map<string, number>();
+		if (prodTab === 'top') for (const r of soldProducts) m.set(r.cat, (m.get(r.cat) ?? 0) + r[prodSort]);
+		else for (const x of produksi?.models ?? []) if (x[5] > 0 && (!category || x[2] === category)) m.set(x[2], (m.get(x[2]) ?? 0) + x[5]);
+		return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k);
+	});
+	const prodKat = $derived(prodKats.includes(prodKatSel) ? prodKatSel : '');
+	/** 50 terlaris (dalam kategori tab terpilih) */
+	const topProducts = $derived(withBar(soldProducts.filter((r) => !prodKat || r.cat === prodKat).slice(0, PROD_LIMIT)));
 	/**
 	 * 50 tidak terlaris: model yang MASIH ADA STOKNYA di toko EQUALTREV, terjual paling sedikit dulu (termasuk yang tidak
 	 * terjual sama sekali), lalu stok terbanyak. Ikut filter kategori; tidak ikut filter customer & jenis bayar (stok milik toko).
 	 */
 	const bottomProducts = $derived.by<ProdRow[]>(() => {
 		const rows = (produksi?.models ?? [])
-			.filter((m) => m[5] > 0 && (!category || m[2] === category))
-			.map(([model, name, cat, qty, amount, stock, terima, lastSale]) => ({ name, cat, qty, amount, model, stock, terima, lastSale, life: lifeOf(terima, lastSale) }))
+			.filter((m) => m[5] > 0 && (!category || m[2] === category) && (!prodKat || m[2] === prodKat))
+			.map(([model, name, cat, qty, amount, stock, terima, lastSale, design, short]) => ({ name, cat, qty, amount, model, stock, terima, lastSale, life: lifeOf(terima, lastSale), design, short }))
 			.sort((a, b) => a[prodSort] - b[prodSort] || b.stock - a.stock)
 			.slice(0, PROD_LIMIT);
 		const max = Math.max(1, ...rows.map((r) => r.stock));
 		return rows.map((r) => ({ ...r, bar: (r.stock / max) * 100 }));
 	});
-	const stockedCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && (!category || m[2] === category)).length);
-	const unsoldCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && m[3] <= 0 && (!category || m[2] === category)).length);
-	let prodTab = $state<'top' | 'bottom'>('top');
+	const stockedCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && (!category || m[2] === category) && (!prodKat || m[2] === prodKat)).length);
+	const unsoldCount = $derived((produksi?.models ?? []).filter((m) => m[5] > 0 && m[3] <= 0 && (!category || m[2] === category) && (!prodKat || m[2] === prodKat)).length);
+	/** jumlah produk terjual di kategori tab terpilih */
+	const soldCount = $derived(prodKat ? soldProducts.filter((r) => r.cat === prodKat).length : soldProducts.length);
 	const prodList = $derived(prodTab === 'top' ? topProducts : bottomProducts);
 	/* 10 per halaman, pilihan nomor halaman di bawah daftar */
 	const PROD_PAGE = 10;
@@ -304,6 +317,7 @@
 	$effect(() => {
 		void prodTab;
 		void prodSort;
+		void prodKat;
 		prodPage = 0;
 	});
 
@@ -336,7 +350,7 @@
 		const dowTotals = DOW.map((_, i) => heat.values.reduce((t, r) => t + r[i], 0));
 		const best = dowTotals.indexOf(Math.max(...dowTotals));
 		if (dowTotals[best] > 0) out.push({ tone: 'info', lead: `${['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'][best]} paling ramai`, text: `rata-rata ${short(dowTotals[best])} per hari`, note: 'Hari dengan rata-rata penjualan tertinggi, dijumlah dari customer di kartu Pola Penjualan Mingguan.' });
-		const top = topProducts[0];
+		const top = soldProducts[0]; // terlaris semua kategori (tidak ikut tab kategori kartu produk)
 		if (top) out.push({ tone: 'info', lead: `${top.name} terlaris`, text: `${num(top.qty)} pcs · ${short(top.amount)}`, note: 'Produk teratas di daftar Produk Terlaris (urutan Nilai/Qty sesuai pilihan di sana).' });
 		return out.slice(0, 4);
 	});
@@ -908,6 +922,12 @@
 					{#if prodTab === 'bottom' && r.qty <= 0}<span class="text-rose-600 dark:text-rose-400">Tidak terjual</span>{:else}{prodSort === 'qty' ? num(r.qty) + ' pcs' : short(r.amount)}{/if}
 				</span>
 			</div>
+			<!-- nama design & nama pendek dari master Model -->
+			{#if r.design || r.short}
+				<p class="truncate text-[11px] text-stone-500 dark:text-stone-400" title="Nama design: {r.design || '-'} · Nama pendek: {r.short || '-'}">
+					{#if r.design === r.short}{r.design}{:else}{r.design || '-'} <span class="text-stone-300 dark:text-stone-600">·</span> {r.short || '-'}{/if}
+				</p>
+			{/if}
 			<div class="mt-1 flex items-center gap-2">
 				<span class="inline-flex w-24 shrink-0 items-center gap-1.5 truncate text-[11px] text-stone-400"><span class="size-2 rounded-[2px]" style="background:{catColor(r.cat)}"></span>{r.cat}</span>
 				<div class="h-1.5 flex-1 rounded-full" style="background:var(--viz-grid)" title={prodTab === 'top' ? 'Penjualan' : 'Stok'}><div class="h-1.5 rounded-full" style="width:{r.bar}%;background:{prodTab === 'top' ? 'var(--viz-1)' : 'var(--viz-muted)'}"></div></div>
@@ -935,6 +955,9 @@
 	</div>
 </div>
 
+{#if showStock && !showSales}
+	<MasukJualStok year={new Date().getFullYear()} />
+{/if}
 {#if showDebt && !showSales}
 	<RekapHutangCustomer />
 {/if}
@@ -1044,6 +1067,10 @@
 		</div>
 	{/if}
 
+	<!-- barang masuk, jual & stok per bulan (tahun periode terpilih), di atas rekap hutang -->
+	{#if showStock}
+		<MasukJualStok year={+per.to.slice(0, 4)} refresh={refreshN} />
+	{/if}
 	{#if showDebt}
 		<RekapHutangCustomer />
 	{/if}
@@ -1204,6 +1231,22 @@
 					{@render seg([{ key: 'amount', label: 'Nilai' }, { key: 'qty', label: 'Qty' }], prodSort, (k) => (prodSort = k), 'Urutkan produk')}
 				</div>
 			</div>
+			<!-- tab kategori -->
+			{#if prodKats.length > 1}
+				<div class="scroll-tabs -mx-1 mb-3 flex gap-1 overflow-x-auto px-1" role="tablist" aria-label="Kategori produk">
+					{#each ['', ...prodKats] as k (k)}
+						<button
+							type="button"
+							role="tab"
+							aria-selected={prodKat === k}
+							class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition {prodKat === k ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-600 hover:text-stone-900 dark:bg-stone-800 dark:text-stone-300 dark:hover:text-stone-100'}"
+							onclick={() => (prodKatSel = k)}
+						>
+							{#if k}<span class="size-2 rounded-[2px]" style="background:{catColor(k)}" aria-hidden="true"></span>{k}{:else}Semua{/if}
+						</button>
+					{/each}
+				</div>
+			{/if}
 			<ol class="grid gap-x-10 gap-y-1 xl:grid-cols-2">
 				{#each prodList.slice(prodStart, prodStart + PROD_PAGE) as r, i (r.name)}
 					{@render prodRow(r, prodStart + i)}
@@ -1215,7 +1258,7 @@
 				<div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-stone-100 pt-3 dark:border-stone-800">
 					<p class="text-[11px] text-stone-400">
 						<span class="font-medium text-stone-500 tabular-nums">{num(prodStart + 1)}–{num(Math.min(prodStart + PROD_PAGE, prodList.length))} dari {num(prodList.length)}</span> ·
-						{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldProducts.length)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · nilai = qty × harga − diskon per baris · stok = stok toko per {fdate(per.to)}{prodTab === 'top' ? ' · ikut semua filter' : ' · umur = hari sejak pertama diterima di toko · ikut filter kategori'} · hr = dari pertama terima barang s.d. jual terakhir
+						{prodKat ? `${prodKat} · ` : ''}{prodTab === 'top' ? `Urut penjualan terbesar · ${num(soldCount)} produk terjual` : `Model yang masih ada stoknya, urut penjualan terkecil · ${num(unsoldCount)} dari ${num(stockedCount)} model berstok tidak terjual`} · baris kecil di bawah nama = nama design · nama pendek (master Model) · nilai = qty × harga − diskon per baris · stok = stok toko per {fdate(per.to)}{prodTab === 'top' ? ' · ikut semua filter' : ' · umur = hari sejak pertama diterima di toko · ikut filter kategori'} · hr = dari pertama terima barang s.d. jual terakhir
 					</p>
 					<Pager page={prodCurPage} count={prodPages} onpage={(p) => (prodPage = p)} />
 				</div>

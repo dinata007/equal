@@ -40,10 +40,18 @@
 	} = $props();
 
 	const gid = $props.id();
+	/** lebar area terlihat; grafik bisa lebih lebar (digeser) supaya semua tanggal muat */
 	let w = $state(640);
 	let hover = $state<number | null>(null);
-	const pad = { l: 46, r: 14, t: 14, b: 28 };
-	const iw = $derived(Math.max(10, w - pad.l - pad.r));
+	/** jarak antar titik minimal agar label mendatar muat; di bawahnya label ditegakkan */
+	const FLAT_STEP = 44;
+	/** jarak antar titik minimal untuk label tegak; di bawahnya grafik melebar & bisa digeser */
+	const MIN_STEP = 14;
+	const gaps = $derived(Math.max(1, points.length - 1));
+	const cw = $derived(Math.max(w, 46 + 14 + gaps * MIN_STEP));
+	const rot = $derived((cw - 46 - 14) / gaps < FLAT_STEP);
+	const pad = $derived({ l: 46, r: 14, t: 14, b: rot ? 46 : 28 });
+	const iw = $derived(Math.max(10, cw - pad.l - pad.r));
 	const ih = $derived(height - pad.t - pad.b);
 	const hasPrev = $derived(points.some((p) => p.prev != null && p.prev > 0));
 	const max = $derived(Math.max(1, ...points.map((p) => Math.max(p.cur, hasPrev ? (p.prev ?? 0) : 0))));
@@ -72,7 +80,6 @@
 	}
 	const curPath = $derived(smooth(points.map((p) => p.cur)));
 	const prevPath = $derived(hasPrev ? smooth(points.map((p) => p.prev ?? 0)) : '');
-	const labelEvery = $derived(Math.max(1, Math.ceil(points.length / Math.max(2, Math.floor(iw / 64)))));
 
 	function pick(e: PointerEvent) {
 		const r = (e.currentTarget as SVGElement).getBoundingClientRect();
@@ -86,14 +93,15 @@
 		hover = Math.min(points.length - 1, Math.max(0, i + (e.key === 'ArrowRight' ? 1 : -1)));
 	}
 	const active = $derived(hover ?? points.length - 1);
-	const tipLeft = $derived(Math.min(Math.max(x(active), 96), w - 96));
+	const tipLeft = $derived(Math.min(Math.max(x(active), 96), cw - 96));
 </script>
 
-<div class="relative w-full min-w-0" bind:clientWidth={w}>
+<div class="w-full min-w-0 overflow-x-auto" bind:clientWidth={w}>
+<div class="relative" style="width:{cw}px">
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 	<svg
-		class="block touch-pan-y outline-none"
-		width={w}
+		class="block outline-none {cw > w ? 'touch-pan-x touch-pan-y' : 'touch-pan-y'}"
+		width={cw}
 		{height}
 		role="img"
 		aria-label="{ariaLabel}. Gunakan panah kiri/kanan untuk membaca nilai."
@@ -111,14 +119,15 @@
 			</linearGradient>
 		</defs>
 		{#each ticks as t (t)}
-			<line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} stroke="var(--viz-grid)" />
+			<line x1={pad.l} x2={cw - pad.r} y1={y(t)} y2={y(t)} stroke="var(--viz-grid)" />
 			<text x={pad.l - 10} y={y(t)} dy="0.32em" text-anchor="end" class="fill-stone-400 text-[10px] tabular-nums">{compact(t)}</text>
 		{/each}
+		<!-- semua tanggal tampil: mendatar bila muat, tegak (dibaca dari bawah) bila rapat -->
 		{#each points as p, i (i)}
-			{#if i % labelEvery === 0 || i === points.length - 1}
-				{#if i === points.length - 1 || points.length - 1 - i >= labelEvery / 2}
-					<text x={x(i)} y={height - 8} text-anchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'} class="fill-stone-400 text-[10px]">{p.label}</text>
-				{/if}
+			{#if rot}
+				<text transform="translate({x(i)},{pad.t + ih + 8}) rotate(-90)" text-anchor="end" dy="0.32em" class="text-[10px] tabular-nums {i === hover ? 'fill-stone-700 dark:fill-stone-200' : 'fill-stone-400'}">{p.label}</text>
+			{:else}
+				<text x={x(i)} y={height - 8} text-anchor={points.length > 1 && i === 0 ? 'start' : points.length > 1 && i === points.length - 1 ? 'end' : 'middle'} class="fill-stone-400 text-[10px]">{p.label}</text>
 			{/if}
 		{/each}
 
@@ -165,4 +174,5 @@
 			{/if}
 		</div>
 	{/if}
+</div>
 </div>

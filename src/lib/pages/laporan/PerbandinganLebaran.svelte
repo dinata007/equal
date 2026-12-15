@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
-	 * Perbandingan penjualan menjelang Idul Fitri: 3 bulan (90 hari) sebelum hari raya, tahun terpilih vs tahun lalu,
-	 * per bulan menjelang Lebaran (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, Bulan -3 = H-90 s.d. H-61),
+	 * Perbandingan penjualan menjelang Idul Fitri: 4 bulan (120 hari, LEBARAN_DAYS) sebelum hari raya, tahun terpilih vs tahun lalu,
+	 * per bulan menjelang Lebaran (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, …, Bulan -4 = H-120 s.d. H-91),
 	 * jadi bulan yang sama menjelang hari raya dibandingkan walau tanggal kalendernya bergeser. Isi Qty / Rp; baris per bulan
 	 * atau per kategori; grafik batang per bulan. Tanggal Idul Fitri default dari tabel pemerintah (IDUL_FITRI) dan bisa diubah;
 	 * perubahan disimpan di browser.
 	 */
 	import { api } from '#lib/util/api.ts';
 	import { addDays, date as fdate, money, num, short } from '#lib/util/format.ts';
-	import { IDUL_FITRI, LEBARAN_DAYS, LEBARAN_MONTH } from '#lib/domain/idul-fitri.ts';
+	import { IDUL_FITRI, LEBARAN_DAYS, LEBARAN_MONTH, LEBARAN_MONTHS } from '#lib/domain/idul-fitri.ts';
 	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
@@ -90,7 +90,7 @@
 	const dShort = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
 	const dmy = (s: string) => dShort.format(new Date(s + 'T00:00:00'));
 
-	/** nilai per hari ke-d (indeks 1–90) per tahun & per kategori */
+	/** nilai per hari ke-d (indeks 1–LEBARAN_DAYS) per tahun & per kategori */
 	const daily = $derived.by(() => {
 		const cur = Array(LEBARAN_DAYS + 1).fill(0);
 		const prev = Array(LEBARAN_DAYS + 1).fill(0);
@@ -225,7 +225,7 @@
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
 			<h2 class="font-semibold">Perbandingan Menjelang Idul Fitri</h2>
-			<p class="text-xs text-stone-500">{location} · 3 bulan sebelum Idul Fitri · {year} vs {prevYear} · {measure === 'qty' ? 'qty (pcs)' : 'nilai jual (Rp)'}</p>
+			<p class="text-xs text-stone-500">{location} · {LEBARAN_MONTHS} bulan sebelum Idul Fitri · {year} vs {prevYear} · {measure === 'qty' ? 'qty (pcs)' : 'nilai jual (Rp)'}</p>
 		</div>
 		<div class="no-print flex flex-wrap items-center gap-2">
 			<span class="text-xs text-stone-500">Isi:</span>
@@ -259,12 +259,12 @@
 	{:else if data}
 		<div class="grid grid-cols-2 gap-3 p-3 lg:grid-cols-4">
 			<div class="rounded-xl bg-stone-50 p-3 dark:bg-stone-800/50">
-				<p class="text-xs text-stone-500">{prevYear} · 3 bulan</p>
+				<p class="text-xs text-stone-500">{prevYear} · {LEBARAN_MONTHS} bulan</p>
 				<p class="mt-1 text-lg font-semibold tabular-nums" title={fmt(prevTotal)}>{fmtShort(prevTotal)}</p>
 				<p class="text-[11px] text-stone-400">{fdate(addDays(data.prevLebaran, -LEBARAN_DAYS))} – {fdate(addDays(data.prevLebaran, -1))}</p>
 			</div>
 			<div class="rounded-xl bg-stone-50 p-3 dark:bg-stone-800/50">
-				<p class="text-xs text-stone-500">{year} · 3 bulan{complete ? '' : ' (s.d. hari ini)'}</p>
+				<p class="text-xs text-stone-500">{year} · {LEBARAN_MONTHS} bulan{complete ? '' : ' (s.d. hari ini)'}</p>
 				<p class="mt-1 text-lg font-semibold tabular-nums" title={fmt(curTotal)}>{started ? fmtShort(curTotal) : '—'}</p>
 				<p class="text-[11px] text-stone-400">{fdate(addDays(data.lebaran, -LEBARAN_DAYS))} – {fdate(addDays(data.lebaran, -1))}</p>
 			</div>
@@ -357,6 +357,6 @@
 	{/if}
 </section>
 <p class="no-print mt-2 text-xs text-stone-400">
-	3 bulan = 90 hari sebelum Idul Fitri, hari raya tidak ikut. Tiap bulan = 30 hari dihitung mundur dari hari raya (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, Bulan -3 = H-90 s.d. H-61), jadi dibanding bulan yang sama menjelang Idul Fitri tahun lalu walau tanggal kalendernya bergeser. Tanggal Idul Fitri versi pemerintah, bisa diubah di atas bila perlu. Nilai jual = qty × harga − diskon per baris (nota JUAL, tanpa nota batal); toko & brand sama untuk kedua tahun.
+	{LEBARAN_MONTHS} bulan = {LEBARAN_DAYS} hari sebelum Idul Fitri, hari raya tidak ikut. Tiap bulan = {LEBARAN_MONTH} hari dihitung mundur dari hari raya (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, Bulan -3 = H-90 s.d. H-61, Bulan -4 = H-120 s.d. H-91), jadi dibanding bulan yang sama menjelang Idul Fitri tahun lalu walau tanggal kalendernya bergeser. Tanggal Idul Fitri versi pemerintah, bisa diubah di atas bila perlu. Nilai jual = qty × harga − diskon per baris (nota JUAL, tanpa nota batal); toko & brand sama untuk kedua tahun.
 	{#if data && !complete}Tahun {year} belum lengkap: ± % hanya membandingkan hari yang sudah lewat dengan hari yang sama tahun lalu.{/if}
 </p>

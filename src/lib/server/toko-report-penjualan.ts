@@ -13,7 +13,7 @@ export const REPORT_CUSTOMER_PATH = '/toko/report/customer';
 
 /**
  * Pivot dalam bentuk ringkas (puluhan ribu baris setahun → kirim indeks, bukan teks berulang):
- * designs[i] = [kategori, department, nama design, supplier], customers[i] = nama customer, spgs[i] = SPG/sales customer itu
+ * designs[i] = [kategori, department, nama design, supplier] (+ bahan, warna, size bila `detail`, dipakai Report Customer), customers[i] = nama customer, spgs[i] = SPG/sales customer itu
  * (M_CUSTOMER.nik → M_PEGAWAI.nama; 'Tanpa sales' bila kosong), kotas[i] / provs[i] = kota / propinsi customer itu,
  * facts = deret datar [indeks design, indeks customer, bulan 1–12, qty, nilai jual Rp, nilai terima Rp, …] (FACT_SIZE = 6 angka per baris);
  * nilai jual = qty × harga − diskon per baris (sama dengan penjualan di Dashboard);
@@ -26,7 +26,7 @@ export interface PivotReport {
 	year: number;
 	/** tahun yang punya data penjualan, terbaru dulu */
 	years: number[];
-	designs: [string, string, string, string][];
+	designs: [string, string, string, string, string?, string?, string?][];
 	customers: string[];
 	/** SPG/sales per customer (indeks sama dengan customers) */
 	spgs: string[];
@@ -52,7 +52,9 @@ export async function tokoPivotPenjualan(
 	user: SessionUser,
 	year: unknown,
 	selectedStore: unknown,
-	access: { path: string; name: string } = { path: REPORT_PENJUALAN_PATH, name: 'Report Penjualan' }
+	access: { path: string; name: string } = { path: REPORT_PENJUALAN_PATH, name: 'Report Penjualan' },
+	/** detail = design juga dipecah per bahan, warna & size (pivot Report Customer); data lebih banyak */
+	{ detail = false }: { detail?: boolean } = {}
 ): Promise<PivotReport> {
 	const { y, store } = tokoReportParams(user, access.path, access.name, year, selectedStore);
 	const req = await request();
@@ -63,6 +65,19 @@ export async function tokoPivotPenjualan(
 	const asOf = y === now.getFullYear() ? `${y}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` : null;
 	req.input('pfrom', sql.Date, `${y - 1}-01-01`);
 	const brand = brandWhere(req, 'p.brand_id', false, brandScope(user));
+	/** kolom tambahan design unik bila detail */
+	const dCols = detail ? ', bahan, warna, size' : '';
+	const detailSelect = detail
+		? `,
+		       LTRIM(RTRIM(COALESCE(bh.nama, NULLIF(RTRIM(p.bahan_id), ''), '-'))) AS bahan,
+		       LTRIM(RTRIM(COALESCE(w.nama, NULLIF(RTRIM(p.warna_id), ''), '-'))) AS warna,
+		       LTRIM(RTRIM(COALESCE(sz.nama, NULLIF(RTRIM(p.size_id), ''), '-'))) AS size`
+		: '';
+	const detailJoin = detail
+		? `LEFT JOIN dbo.M_PRODUK_BAHAN bh ON bh.bahan_id = p.bahan_id
+		LEFT JOIN dbo.M_PRODUK_WARNA w ON w.warna_id = p.warna_id
+		LEFT JOIN dbo.M_PRODUK_SIZE sz ON sz.size_id = p.size_id`
+		: '';
 	// tahap: baris jual dirangkum dulu (#l), nama atribut dicari sekali per produk (#p), design unik (#d) & customer (#c)
 	// nota tahun lalu s.d. tahun ini disaring sekali ke #n (filter toko berupa subquery LIKE membuat join langsung lebih lambat)
 	const result = await req.query(`
@@ -92,7 +107,7 @@ export async function tokoPivotPenjualan(
 		       RTRIM(COALESCE(d.nama, NULLIF(RTRIM(p.dept_id), ''), '-')) AS dept,
 		       RTRIM(COALESCE(NULLIF(RTRIM(md.model_id_lama), ''), NULLIF(RTRIM(md.model_produk), ''), md.nama, p.model_id, '-')) AS design,
 		       -- supplier: kode di artikel (umumnya kosong) atau di model; master supplier dikelola di Senja (unik per brand)
-		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(md.supp_id), ''), 'Tanpa supplier')) AS supplier
+		       RTRIM(COALESCE(sp.nama, NULLIF(RTRIM(p.supp_id), ''), NULLIF(RTRIM(md.supp_id), ''), 'Tanpa supplier')) AS supplier${detailSelect}
 		INTO #p
 		FROM (SELECT DISTINCT produk_id FROM #l) u
 		JOIN dbo.M_PRODUK p ON p.produk_id = u.produk_id
@@ -100,11 +115,12 @@ export async function tokoPivotPenjualan(
 		LEFT JOIN dbo.M_PRODUK_DEPT2 d ON d.grup_dept = p.grup_dept AND d.dept_id = p.dept_id
 		LEFT JOIN dbo.M_PRODUK_MODEL md ON md.model_id = p.model_id
 		LEFT JOIN #sp sp ON sp.supp_id = COALESCE(NULLIF(RTRIM(p.supp_id), ''), RTRIM(md.supp_id)) AND sp.brand_id = RTRIM(p.brand_id)
+		${detailJoin}
 		WHERE ${brand};
 
-		SELECT ROW_NUMBER() OVER (ORDER BY kat, dept, design, supplier) - 1 AS di, kat, dept, design, supplier
+		SELECT ROW_NUMBER() OVER (ORDER BY kat, dept, design, supplier${dCols}) - 1 AS di, kat, dept, design, supplier${dCols}
 		INTO #d
-		FROM (SELECT DISTINCT kat, dept, design, supplier FROM #p) x;
+		FROM (SELECT DISTINCT kat, dept, design, supplier${dCols} FROM #p) x;
 
 		-- pembelian pertama per customer (sepanjang waktu s.d. akhir tahun, toko sama) → customer baru per bulan
 		SELECT a.site_id, ISNULL(a.cust_id, '') AS cust_id, MIN(a.tgl) AS first_buy INTO #f
@@ -134,14 +150,14 @@ export async function tokoPivotPenjualan(
 		-- hasil dikemas jadi teks (field dipisah CHAR(31), baris CHAR(30)) agar ringan dikirim;
 		-- compat level 100 belum mendukung WITHIN GROUP → urutan bebas, indeks ikut dikirim
 		SELECT
-			(SELECT STRING_AGG(CAST(CONCAT(di, CHAR(31), kat, CHAR(31), dept, CHAR(31), design, CHAR(31), supplier) AS nvarchar(max)), CHAR(30)) FROM #d) AS designs,
+			(SELECT STRING_AGG(CAST(CONCAT(di, CHAR(31), kat, CHAR(31), dept, CHAR(31), design, CHAR(31), supplier${detail ? ', CHAR(31), bahan, CHAR(31), warna, CHAR(31), size' : ''}) AS nvarchar(max)), CHAR(30)) FROM #d) AS designs,
 			(SELECT STRING_AGG(CAST(CONCAT(ci, CHAR(31), name, CHAR(31), spg, CHAR(31), kota, CHAR(31), prov, CHAR(31), first_buy) AS nvarchar(max)), CHAR(30)) FROM #c) AS customers,
 			-- produk di luar cakupan brand tidak ada di #p → tidak ikut
 			(SELECT STRING_AGG(CAST(CONCAT(di, ',', ci, ',', m, ',', CAST(qty AS int), ',', CAST(ROUND(amt, 0) AS bigint), ',', CAST(ROUND(cost, 0) AS bigint)) AS varchar(max)), ',') FROM (
 				SELECT d.di, c.ci, l.m, SUM(l.qty) AS qty, SUM(l.amt) AS amt, SUM(l.cost) AS cost
 				FROM #l l
 				JOIN #p p ON p.produk_id = l.produk_id
-				JOIN #d d ON d.kat = p.kat AND d.dept = p.dept AND d.design = p.design AND d.supplier = p.supplier
+				JOIN #d d ON d.kat = p.kat AND d.dept = p.dept AND d.design = p.design AND d.supplier = p.supplier${detail ? ' AND d.bahan = p.bahan AND d.warna = p.warna AND d.size = p.size' : ''}
 				JOIN #c c ON c.site_id = l.site_id AND c.cust_id = l.cust_id
 				GROUP BY d.di, c.ci, l.m
 				HAVING SUM(l.qty) <> 0 OR SUM(l.amt) <> 0
@@ -168,7 +184,7 @@ export async function tokoPivotPenjualan(
 
 	// di = 0…n-1 (ROW_NUMBER) → posisi array = indeks design
 	const designs: PivotReport['designs'] = [];
-	for (const f of records(packed.designs)) designs[Number(f[0])] = [text(f[1]), text(f[2]), text(f[3]), text(f[4])];
+	for (const f of records(packed.designs)) designs[Number(f[0])] = detail ? [text(f[1]), text(f[2]), text(f[3]), text(f[4]), text(f[5]), text(f[6]), text(f[7])] : [text(f[1]), text(f[2]), text(f[3]), text(f[4])];
 	// nama customer yang sama (mis. beda site) dengan SPG, kota & propinsi sama digabung jadi satu
 	const customers: string[] = [];
 	const spgs: string[] = [];

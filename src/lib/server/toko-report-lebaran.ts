@@ -1,5 +1,5 @@
 /**
- * Perbandingan penjualan menjelang Idul Fitri (Toko): 90 hari (3 × 30 hari) sebelum hari raya tahun terpilih vs tahun lalu,
+ * Perbandingan penjualan menjelang Idul Fitri (Toko): 120 hari (4 × 30 hari, LEBARAN_DAYS) sebelum hari raya tahun terpilih vs tahun lalu,
  * disejajarkan per "hari ke-n sebelum Lebaran" supaya bulan yang sama menjelang hari raya dibandingkan.
  * Aturan nota, toko & brand sama dengan Report Penjualan (nota JUAL, tanpa batal, toko EQUALTREV, brand dalam cakupan).
  */
@@ -19,7 +19,7 @@ export interface LebaranReport {
 	prevLebaran: string;
 	/** hari ini (YYYY-MM-DD): hari sesudahnya di jendela tahun terpilih belum terjadi */
 	asOf: string;
-	/** [0 = tahun terpilih / 1 = tahun lalu, hari ke-n sebelum Lebaran (1–90), kategori, qty, nilai jual Rp] */
+	/** [0 = tahun terpilih / 1 = tahun lalu, hari ke-n sebelum Lebaran (1–LEBARAN_DAYS), kategori, qty, nilai jual Rp] */
 	rows: [0 | 1, number, string, number, number][];
 }
 

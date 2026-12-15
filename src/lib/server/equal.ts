@@ -13,5 +13,8 @@ export const EQUAL_BRANDS = ['A', 'E'];
  */
 export const equalToko = (alias = '') => `UPPER(${alias ? `${alias}.` : ''}nama) LIKE '%EQUALTREV%'`;
 
+/** toko fisik TOKO EQUALTREV PARAHYANGAN (M_TOKO T002); laporan Mutasi Stok Toko hanya untuk toko ini */
+export const TOKO_PARAHYANGAN = 'T002';
+
 /** subquery kode toko Equal, untuk `kolom_toko IN ${EQUAL_TOKO_IDS}` */
 export const EQUAL_TOKO_IDS = `(SELECT toko_id FROM dbo.M_TOKO WHERE ${equalToko()})`;
