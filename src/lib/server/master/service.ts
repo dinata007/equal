@@ -341,7 +341,7 @@ export async function create(name: string, user: SessionUser, input: Values, ip:
 	const res = resourceFor(name);
 	requireMenu(user, res);
 	requireWritable(res);
-	if (res.noCreate) throw new AuthError('Data ini tidak bisa ditambah lewat form ini', 405);
+	if (res.noCreate || res.def.noCreate) throw new AuthError('Data ini tidak bisa ditambah lewat form ini', 405);
 	const { meta, values } = await readInput(res, user, input, null);
 	requireBrand(res, user, values);
 	const pool = await getPool();

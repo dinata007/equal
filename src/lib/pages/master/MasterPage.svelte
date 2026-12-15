@@ -58,7 +58,7 @@
 	const codeKey = $derived(def.codeField ?? 'code');
 	const activeKey = $derived(def.activeField ?? 'active');
 	const can = $derived({
-		create: !def.readOnly && auth.can(leaf.path, 'create'),
+		create: !def.readOnly && !def.noCreate && auth.can(leaf.path, 'create'),
 		edit: !def.readOnly && auth.can(leaf.path, 'edit'),
 		delete: !def.readOnly && auth.can(leaf.path, 'delete')
 	});
