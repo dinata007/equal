@@ -34,7 +34,7 @@
 <div class="grid min-h-dvh lg:grid-cols-[1.1fr_1fr]">
 	<!-- panel brand -->
 	<div class="relative hidden overflow-hidden bg-canvas lg:block dark:bg-stone-900">
-		<img src="/icon.svg" alt="" aria-hidden="true" class="pointer-events-none absolute -right-40 -bottom-40 size-[34rem] opacity-[.07] dark:opacity-[.12]" />
+		<img src="/logo-mark.svg" alt="" aria-hidden="true" class="pointer-events-none absolute -right-32 -bottom-32 size-[34rem] opacity-[.07] dark:opacity-[.12]" />
 		<div class="relative flex h-full flex-col justify-between p-12">
 			<span class="text-xs font-semibold tracking-[.3em] text-stone-400 uppercase">ERP Suite</span>
 			<div>
