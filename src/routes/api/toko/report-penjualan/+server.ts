@@ -1,8 +1,8 @@
 /**
  * GET /api/toko/report-penjualan?year=2026[&store=T002]                 → pivot penjualan per atribut produk, customer & SPG
  * GET /api/toko/report-penjualan?mode=pembayaran&year=2026[&store=T002] → pembayaran customer per hari (dirangkum per hari / bulan di halaman)
- * GET /api/toko/report-penjualan?mode=fastmoving&year=2026[&store=T002] → qty per design per periode 2 minggu
- * GET /api/toko/report-penjualan?mode=lebaran&year=2026&lb=2026-03-21&lbp=2025-03-31[&store=T002] → 90 hari (3 bulan) menjelang Idul Fitri, tahun ini vs tahun lalu
+ * GET /api/toko/report-penjualan?mode=fastmoving&year=2026[&store=T002] → qty per design per setengah bulan (kartu menampilkan satu bulan)
+ * GET /api/toko/report-penjualan?mode=lebaran&year=2026&lb=2026-03-21&lbp=2025-03-31[&store=T002] → 120 hari (4 bulan) menjelang Idul Fitri, tahun ini vs tahun lalu
  */
 import { json } from '@sveltejs/kit';
 import { handle } from '#lib/server/http.ts';

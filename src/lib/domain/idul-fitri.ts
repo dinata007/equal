@@ -14,7 +14,9 @@ export const IDUL_FITRI: Record<number, string> = {
 	2027: '2027-03-10'
 };
 
-/** panjang jendela perbandingan: 3 bulan × 30 hari sebelum hari raya, hari raya tidak ikut */
-export const LEBARAN_DAYS = 90;
 /** satu "bulan" menjelang Lebaran = 30 hari dihitung mundur dari hari raya */
 export const LEBARAN_MONTH = 30;
+/** jumlah bulan yang dibandingkan menjelang hari raya */
+export const LEBARAN_MONTHS = 4;
+/** panjang jendela perbandingan: 4 bulan × 30 hari = 120 hari sebelum hari raya, hari raya tidak ikut */
+export const LEBARAN_DAYS = LEBARAN_MONTHS * LEBARAN_MONTH;
