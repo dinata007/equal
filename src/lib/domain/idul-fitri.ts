@@ -1,5 +1,5 @@
 /**
- * Tanggal Idul Fitri (1 Syawal) versi pemerintah RI, dipakai kartu Perbandingan Menjelang Idul Fitri.
+ * Tanggal Idul Fitri (1 Syawal) versi pemerintah RI, dipakai kartu Perbandingan Menjelang Idul Fitri & rencana produksi per bulan.
  * Tahun yang belum terjadi = perkiraan hisab; di kartu tanggal bisa diubah pengguna (disimpan di browser).
  */
 export const IDUL_FITRI: Record<number, string> = {
@@ -11,7 +11,8 @@ export const IDUL_FITRI: Record<number, string> = {
 	2024: '2024-04-10',
 	2025: '2025-03-31',
 	2026: '2026-03-21',
-	2027: '2027-03-10'
+	2027: '2027-03-10',
+	2028: '2028-02-27'
 };
 
 /** satu "bulan" menjelang Lebaran = 30 hari dihitung mundur dari hari raya */
