@@ -242,3 +242,104 @@ export async function tokoStockCard(user: SessionUser, item: unknown, from: unkn
 		closing: opening + totIn - totOut
 	};
 }
+
+export interface TokoTerimaJual {
+	year: number;
+	/** bulan terakhir yang ada (tahun berjalan = bulan ini) */
+	months: number;
+	/** nama kategori, urut penerimaan + jual terbesar */
+	cats: string[];
+	/** deret datar [indeks kategori, bulan 1–12, terima qty, terima Rp, jual qty, jual Rp, …] (6 angka per baris); Rp = qty × harga beli */
+	rows: number[];
+}
+
+/**
+ * Penerimaan (nota TERIMA) vs penjualan (nota JUAL tanpa batal) per kategori per bulan dalam setahun, toko EQUALTREV Parahyangan
+ * (sama dengan Mutasi Stok). Nilai Rp keduanya = qty × harga beli (M_PRODUK.hjual) supaya bisa dibandingkan.
+ */
+export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<TokoTerimaJual> {
+	const y = Number(year);
+	const now = new Date();
+	if (!Number.isInteger(y) || y < 2000 || y > now.getFullYear()) throw new AuthError('Tahun tidak valid');
+	const p = reportParams(user, `${y}-01-01`, `${y}-12-31`);
+	const req = await request();
+	req.input('from', sql.Date, `${y}-01-01`);
+	req.input('to', sql.Date, `${y + 1}-01-01`);
+	req.input('store', sql.VarChar(5), TOKO_PARAHYANGAN);
+	const brand = brandWhere(req, 'p.brand_id', false, p.scope);
+	const result = await req.query(`
+		SET NOCOUNT ON;
+		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, MONTH(g.tgl) m,
+		       SUM(CASE WHEN g.tipe_trans = 'TERIMA' THEN l.qty ELSE 0 END) terima_q,
+		       SUM(CASE WHEN g.tipe_trans = 'TERIMA' THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) terima_n,
+		       SUM(CASE WHEN g.tipe_trans = 'JUAL' THEN l.qty ELSE 0 END) jual_q,
+		       SUM(CASE WHEN g.tipe_trans = 'JUAL' THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) jual_n
+		FROM T_TOKO1 g
+		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+		JOIN M_PRODUK p ON p.produk_id = l.produk_id
+		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
+		WHERE g.tgl >= @from AND g.tgl < @to
+		  AND g.toko_id = @store
+		  AND (g.tipe_trans = 'TERIMA' OR (g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'))
+		  AND ${brand}
+		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), MONTH(g.tgl)
+		HAVING SUM(l.qty) <> 0;`);
+	const recs = result.recordset as Record<string, any>[];
+	const weight = new Map<string, number>();
+	for (const r of recs) weight.set(String(r.kat), (weight.get(String(r.kat)) ?? 0) + Math.abs(+r.terima_q || 0) + Math.abs(+r.jual_q || 0));
+	const cats = [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+	const index = new Map(cats.map((k, i) => [k, i]));
+	const rows: number[] = [];
+	for (const r of recs) rows.push(index.get(String(r.kat))!, Number(r.m), +r.terima_q || 0, Math.round(+r.terima_n || 0), +r.jual_q || 0, Math.round(+r.jual_n || 0));
+	return { year: y, months: y === now.getFullYear() ? now.getMonth() + 1 : 12, cats, rows };
+}
+
+export interface TokoJualTigaTahun {
+	/** tahun terakhir (tahun periode Mutasi Stok); data = year−2 … year */
+	year: number;
+	/** hari ini (YYYY-MM-DD): bulan berjalan & sesudahnya belum lengkap */
+	asOf: string;
+	/** nama kategori, urut penjualan terbesar */
+	cats: string[];
+	/** deret datar [indeks kategori, hari ke-n sejak 1 Jan (year−2) (0 = 1 Jan), qty jual, …] (3 angka per baris) */
+	rows: number[];
+}
+
+/**
+ * Qty penjualan (nota JUAL tanpa batal) per kategori per hari selama 3 tahun (year−2 … year), toko EQUALTREV Parahyangan.
+ * Dasar kartu Analisa Persiapan Produksi per Bulan di halaman Mutasi Stok: perkiraan kebutuhan dari tahun sebelumnya,
+ * disejajarkan menurut hari Lebaran (harian supaya pergeseran tanggal Idul Fitri bisa dihitung per hari).
+ */
+export async function tokoJualTigaTahun(user: SessionUser, year: unknown): Promise<TokoJualTigaTahun> {
+	const y = Number(year);
+	const now = new Date();
+	if (!Number.isInteger(y) || y < 2002 || y > now.getFullYear()) throw new AuthError('Tahun tidak valid');
+	const p = reportParams(user, `${y}-01-01`, `${y}-12-31`);
+	const req = await request();
+	req.input('from', sql.Date, `${y - 2}-01-01`);
+	req.input('to', sql.Date, `${y + 1}-01-01`);
+	req.input('store', sql.VarChar(5), TOKO_PARAHYANGAN);
+	const brand = brandWhere(req, 'p.brand_id', false, p.scope);
+	const result = await req.query(`
+		SET NOCOUNT ON;
+		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, DATEDIFF(DAY, @from, g.tgl) d, SUM(l.qty) qty
+		FROM T_TOKO1 g
+		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+		JOIN M_PRODUK p ON p.produk_id = l.produk_id
+		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
+		WHERE g.tgl >= @from AND g.tgl < @to
+		  AND g.toko_id = @store
+		  AND g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
+		  AND ${brand}
+		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), DATEDIFF(DAY, @from, g.tgl)
+		HAVING SUM(l.qty) <> 0;`);
+	const recs = result.recordset as Record<string, any>[];
+	const weight = new Map<string, number>();
+	for (const r of recs) weight.set(String(r.kat), (weight.get(String(r.kat)) ?? 0) + (+r.qty || 0));
+	const cats = [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+	const index = new Map(cats.map((k, i) => [k, i]));
+	const rows: number[] = [];
+	for (const r of recs) rows.push(index.get(String(r.kat))!, Number(r.d), +r.qty || 0);
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return { year: y, asOf: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`, cats, rows };
+}

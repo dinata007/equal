@@ -16,6 +16,8 @@
 	import type { Col } from '#lib/components/data/types.ts';
 	import PeriodFilter from './PeriodFilter.svelte';
 	import ReportShell from './ReportShell.svelte';
+	import TerimaVsJual from './TerimaVsJual.svelte';
+	import RencanaProduksiBulanan from './RencanaProduksiBulanan.svelte';
 
 	let { leaf }: { leaf: Leaf } = $props();
 
@@ -202,4 +204,10 @@
 			Masuk = terima + retur jual, Keluar = jual + retur ke gudang. Isi Rp = qty × harga beli (kolom hjual master produk) untuk Awal, Masuk, Keluar & Akhir (Akhir Rp = nilai persediaan).
 		</p>
 	{/if}
+
+	<!-- penerimaan vs jual per bulan setahun (tahun dari tanggal akhir periode) -->
+	<TerimaVsJual year={+to.slice(0, 4)} {location} />
+
+	<!-- persiapan produksi per bulan dari penjualan tahun sebelumnya (disejajarkan menurut Lebaran) -->
+	<RencanaProduksiBulanan year={+to.slice(0, 4)} {location} />
 </ReportShell>
