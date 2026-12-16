@@ -2,6 +2,7 @@
 	/**
 	 * Laporan Mutasi Stok Toko dalam bentuk pivot: saldo awal, masuk, keluar, saldo akhir & nilai persediaan dirangkum menurut
 	 * kolom baris yang dipilih (Kategori, Department, Bahan, Warna, Size, Produk — boleh lebih dari satu).
+	 * Isi Qty (pcs) atau Rp (qty × harga beli = kolom hjual master produk).
 	 * Baris Produk = rincian per artikel; klik barisnya membuka kartu stok. Data dari toko-stock-report.ts (per artikel).
 	 * Hanya toko EQUALTREV Parahyangan (T002, dikunci di server).
 	 */
@@ -74,7 +75,11 @@
 		active[key] = !active[key];
 	}
 
-	type Row = { id: string; labels: Partial<Record<Exclude<Dim, 'produk'>, string>>; code: string; name: string; productId: string; open: number; in: number; out: number; close: number; value: number };
+	/** isi pivot: qty (pcs) atau Rp (qty × harga beli) */
+	let measure = $state<'qty' | 'rp'>('qty');
+	const isRp = $derived(measure === 'rp');
+	type Amounts = { open: number; in: number; out: number; close: number };
+	type Row = { id: string; labels: Partial<Record<Exclude<Dim, 'produk'>, string>>; code: string; name: string; productId: string; qty: Amounts; rp: Amounts };
 	const label = (r: TokoStockRow, k: Exclude<Dim, 'produk'>) => r[k];
 	const rows = $derived.by<Row[]>(() => {
 		const attrs = dims.filter((d) => d.key !== 'produk').map((d) => d.key as Exclude<Dim, 'produk'>);
@@ -83,14 +88,21 @@
 			const key = [...attrs.map((k) => label(r, k)), byProduct ? r.id : ''].join('\x1f');
 			let g = groups.get(key);
 			if (!g) {
-				g = { id: key, labels: Object.fromEntries(attrs.map((k) => [k, label(r, k)])), code: byProduct ? r.code : '', name: byProduct ? r.name : '', productId: byProduct ? r.id : '', open: 0, in: 0, out: 0, close: 0, value: 0 };
+				g = {
+					id: key,
+					labels: Object.fromEntries(attrs.map((k) => [k, label(r, k)])),
+					code: byProduct ? r.code : '',
+					name: byProduct ? r.name : '',
+					productId: byProduct ? r.id : '',
+					qty: { open: 0, in: 0, out: 0, close: 0 },
+					rp: { open: 0, in: 0, out: 0, close: 0 }
+				};
 				groups.set(key, g);
 			}
-			g.open += r.open;
-			g.in += r.in;
-			g.out += r.out;
-			g.close += r.close;
-			g.value += r.close * r.price;
+			for (const k of ['open', 'in', 'out', 'close'] as const) {
+				g.qty[k] += r[k];
+				g.rp[k] += r[k] * r.price;
+			}
 		}
 		return [...groups.values()];
 	});
@@ -103,20 +115,23 @@
 					{ key: 'name', label: 'Nama', value: (r) => r.name }
 				] satisfies Col<Row>[])
 			: []),
-		{ key: 'open', label: 'Awal', align: 'right', value: (r) => r.open, format: num, sum: true },
-		{ key: 'in', label: 'Masuk', align: 'right', value: (r) => r.in, format: num, sum: true },
-		{ key: 'out', label: 'Keluar', align: 'right', value: (r) => r.out, format: num, sum: true },
-		{ key: 'close', label: 'Akhir', align: 'right', value: (r) => r.close, format: num, sum: true, class: 'font-semibold' },
-		{ key: 'value', label: 'Nilai', align: 'right', value: (r) => r.value, format: money, sum: true }
+		{ key: 'open', label: 'Awal', align: 'right', value: (r) => r[measure].open, format: isRp ? money : num, sum: true },
+		{ key: 'in', label: 'Masuk', align: 'right', value: (r) => r[measure].in, format: isRp ? money : num, sum: true },
+		{ key: 'out', label: 'Keluar', align: 'right', value: (r) => r[measure].out, format: isRp ? money : num, sum: true },
+		{ key: 'close', label: 'Akhir', align: 'right', value: (r) => r[measure].close, format: isRp ? money : num, sum: true, class: 'font-semibold' },
 	]);
 	const openCard = (r: Row) => goto(`${cardPath}?item=${encodeURIComponent(r.productId)}&from=${from}&to=${to}&store=${storeId}`);
 
 	function exportData() {
-		const heads = [...dims.filter((d) => d.key !== 'produk').map((d) => d.label), ...(byProduct ? ['Kode', 'Nama'] : []), 'Awal', 'Masuk', 'Keluar', 'Akhir', 'Nilai'];
+		const unit = isRp ? ' (Rp)' : '';
+		const heads = [...dims.filter((d) => d.key !== 'produk').map((d) => d.label), ...(byProduct ? ['Kode', 'Nama'] : []), `Awal${unit}`, `Masuk${unit}`, `Keluar${unit}`, `Akhir${unit}`];
 		return tableOf(
-			`Mutasi Stok ${location} ${from} sd ${to}`,
+			`Mutasi Stok ${isRp ? 'Rp ' : ''}${location} ${from} sd ${to}`,
 			heads,
-			rows.map((r) => [...dims.filter((d) => d.key !== 'produk').map((d) => r.labels[d.key as Exclude<Dim, 'produk'>] ?? ''), ...(byProduct ? [r.code, r.name] : []), r.open, r.in, r.out, r.close, r.value])
+			rows.map((r) => {
+				const a = r[measure];
+				return [...dims.filter((d) => d.key !== 'produk').map((d) => r.labels[d.key as Exclude<Dim, 'produk'>] ?? ''), ...(byProduct ? [r.code, r.name] : []), a.open, a.in, a.out, a.close];
+			})
 		);
 	}
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
@@ -148,10 +163,15 @@
 		<section class="card overflow-clip">
 			<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 				<div>
-					<h2 class="font-semibold">Pivot Mutasi Stok</h2>
+					<h2 class="font-semibold">Pivot Mutasi Stok {isRp ? 'Rp' : 'Qty'}</h2>
 					<p class="text-xs text-stone-500">{location} · {fdate(from)} – {fdate(to)} · {num(rows.length)} baris</p>
 				</div>
 				<div class="no-print flex flex-wrap items-center gap-2">
+					<span class="text-xs text-stone-500">Isi:</span>
+					<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Isi pivot">
+						<button type="button" class={segCls(!isRp)} aria-pressed={!isRp} onclick={() => (measure = 'qty')}>Qty</button>
+						<button type="button" class={segCls(isRp)} aria-pressed={isRp} onclick={() => (measure = 'rp')}>Rp</button>
+					</div>
 					<span class="text-xs text-stone-500">Baris:</span>
 					<div class="inline-flex flex-wrap rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Kolom baris pivot">
 						{#each DIMS as d (d.key)}
@@ -161,9 +181,9 @@
 				</div>
 			</div>
 			<!-- kolom berubah saat pilihan baris berubah → tabel dibuat ulang -->
-			{#key dimsKey}
+			{#key `${dimsKey}|${measure}`}
 				<DataTable
-					id="toko-mutasi-stok:{dimsKey}"
+					id="toko-mutasi-stok:{dimsKey}:{measure}"
 					{rows}
 					{columns}
 					bind:query
@@ -172,14 +192,14 @@
 					rowKey={(r) => r.id}
 					initialSort={{ key: 'close', dir: -1 }}
 					searchPlaceholder="Cari {dims.map((d) => d.label.toLowerCase()).join(', ')}…"
-					exportName="Mutasi Stok {location} {from} sd {to}"
+					exportName="Mutasi Stok {isRp ? 'Rp ' : ''}{location} {from} sd {to}"
 					onrow={byProduct ? openCard : undefined}
 				/>
 			{/key}
 		</section>
 		<p class="no-print mt-2 text-xs text-stone-400">
 			Klik tombol Baris untuk merangkum per kolom yang dipilih (boleh lebih dari satu); filter per kolom ada di judul tabel. Pilih Produk untuk rincian per artikel — klik barisnya untuk membuka kartu stok.
-			Masuk = terima + retur jual, Keluar = jual + retur ke gudang. Nilai persediaan = stok akhir × harga beli (kolom hjual master produk).
+			Masuk = terima + retur jual, Keluar = jual + retur ke gudang. Isi Rp = qty × harga beli (kolom hjual master produk) untuk Awal, Masuk, Keluar & Akhir (Akhir Rp = nilai persediaan).
 		</p>
 	{/if}
 </ReportShell>
