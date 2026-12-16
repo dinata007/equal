@@ -3,7 +3,7 @@
 	 * Report Customer: komposisi penjualan setahun per kota customer (grafik bulat, 20 kota terbesar + "Lainnya")
 	 * dan tabel semua kota. Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
 	 * Klik kota (baris tabel / potongan grafik) → tabel di samping grafik berganti jadi rincian kota itu, dengan tab
-	 * Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer).
+	 * Kategori (awal) / Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer).
 	 * Data pivot yang sama dengan Analisa Penjualan per Customer (toko-report-penjualan.ts); kota dari master customer.
 	 */
 	import { money, num, short } from '#lib/util/format.ts';
@@ -74,6 +74,8 @@
 	let detailKota = $state('');
 	/** tabel berganti jadi rincian kota (grafik ikut menandai kota itu) */
 	function openDetail(kota: string) {
+		// setiap buka kota mulai dari rincian per Kategori
+		if (detailKota !== kota) detailTabKey = 'kat';
 		detailKota = kota;
 		selected = kota;
 	}
@@ -85,6 +87,7 @@
 	const detailOpen = $derived(!!detailKota && rows.some((r) => r.kota === detailKota));
 	/** tab rincian kota; withKat = dirangkum per kategori juga (nama department / nama pendek bisa sama di kategori lain) */
 	const DETAIL_TABS = [
+		{ key: 'kat', label: 'Kategori', idx: 0, withKat: false },
 		{ key: 'dept', label: 'Department', idx: 1, withKat: true },
 		{ key: 'dnp', label: 'Nama Pendek Dept', idx: 7, withKat: true },
 		{ key: 'bahan', label: 'Bahan', idx: 4, withKat: false },
@@ -92,7 +95,8 @@
 		{ key: 'size', label: 'Size', idx: 6, withKat: false }
 	] as const;
 	type DetailTab = (typeof DETAIL_TABS)[number];
-	let detailTabKey = $state<DetailTab['key']>('dept');
+	/** tab awal = Kategori; tab lain dipilih pengguna */
+	let detailTabKey = $state<DetailTab['key']>('kat');
 	const detailTab = $derived<DetailTab>(DETAIL_TABS.find((t) => t.key === detailTabKey) ?? DETAIL_TABS[0]);
 	/** data dimuat sebelum server mengirim atribut tab ini (mis. nama pendek dept) → minta muat ulang, jangan tampilkan "-" semua */
 	const tabMissing = $derived(!!data && data.designs.length > 0 && !data.designs.some((d) => d && d.length > detailTab.idx));
@@ -255,5 +259,5 @@
 
 <p class="no-print mt-2 text-xs text-stone-400">
 	Porsi penjualan setahun per kota customer (nota JUAL, tanpa nota batal); Rp = qty × harga − diskon per baris, Customer = jumlah customer berbeda yang membeli. Grafik menampilkan {TOP} kota terbesar, sisanya digabung
-	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per department, nama pendek dept, bahan, warna atau size (pilih tab); Customer di rincian = jumlah customer kota itu yang membeli baris tersebut. Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
+	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna atau size lewat tab; Customer di rincian = jumlah customer kota itu yang membeli baris tersebut. Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
 </p>
