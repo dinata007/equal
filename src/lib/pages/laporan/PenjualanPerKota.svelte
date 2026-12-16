@@ -79,6 +79,13 @@
 		detailKota = kota;
 		selected = kota;
 	}
+	let cardEl = $state<HTMLElement>();
+	/** dipanggil dari luar (Peta Penjualan): buka rincian kota & gulir ke kartu ini */
+	export function showKota(kota: string) {
+		if (!rows.some((r) => r.kota === kota)) return;
+		openDetail(kota);
+		requestAnimationFrame(() => cardEl?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+	}
 	function closeDetail() {
 		detailKota = '';
 		selected = '';
@@ -146,7 +153,7 @@
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 </script>
 
-<section class="card overflow-clip">
+<section class="card scroll-mt-4 overflow-clip" bind:this={cardEl}>
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
 			<h2 class="font-semibold">Penjualan per Kota</h2>

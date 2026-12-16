@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Report Customer (Toko): kartu ringkasan & tabel jumlah customer per bulan (setahun, rata-rata per bulan, bulan terbanyak),
-	 * grafik bulat penjualan per kota, analisa penjualan per Customer / Kota / Propinsi / Kategori / Department / Bahan / Warna / Size (10 per halaman), Januari–Desember, isi Qty atau Rp; grafik pertumbuhan customer per bulan; paling bawah analisa otomatis (analisa, permasalahan, solusi, catatan).
+	 * peta penjualan Indonesia (provinsi & kota), grafik bulat penjualan per kota, analisa penjualan per Customer / Kota / Propinsi / Kategori / Department / Bahan / Warna / Size (10 per halaman), Januari–Desember, isi Qty atau Rp; grafik pertumbuhan customer per bulan; paling bawah analisa otomatis (analisa, permasalahan, solusi, catatan).
 	 */
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { api } from '#lib/util/api.ts';
@@ -17,6 +17,7 @@
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
 	import PertumbuhanCustomer from './PertumbuhanCustomer.svelte';
 	import PenjualanPerKota from './PenjualanPerKota.svelte';
+	import PetaPenjualan from './PetaPenjualan.svelte';
 	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
 
 	let { leaf }: { leaf: Leaf } = $props();
@@ -32,6 +33,7 @@
 	let error = $state('');
 	let requestNo = 0;
 	let pivot = $state<PivotQtyPenjualan>();
+	let kotaCard = $state<PenjualanPerKota>();
 
 	$effect(() => {
 		const params = new URLSearchParams({ year: String(year), store: storeId });
@@ -125,7 +127,11 @@
 	</p>
 
 	<div class="mb-6">
-		<PenjualanPerKota {data} {loading} {error} {year} {location} />
+		<PetaPenjualan {data} {loading} {error} {year} {location} onkota={(k) => kotaCard?.showKota(k)} />
+	</div>
+
+	<div class="mb-6">
+		<PenjualanPerKota bind:this={kotaCard} {data} {loading} {error} {year} {location} />
 	</div>
 
 	<PivotQtyPenjualan
