@@ -85,16 +85,21 @@
 	const tipLeft = $derived(hover == null ? 0 : Math.min(Math.max(pad.l + slot * hover + slot / 2, 100), w - 100));
 
 	/* ---------------- tabel ---------------- */
-	type TRow = { id: string; label: string; m: number[]; total: number };
+	/** persen penjualan dari penerimaan (jual ÷ terima); '—' bila tidak ada penerimaan tapi ada penjualan */
+	const persen = (jual: number, terima: number) => (terima > 0 ? `${Math.round((jual / terima) * 100).toLocaleString('id-ID')}%` : jual > 0 ? '—' : '');
+	type TRow = { id: string; label: string; m: (number | string)[]; total: number | string };
 	const tableRows = $derived<TRow[]>([
 		{ id: 'terima', label: 'Penerimaan', m: series.terima, total: totTerima },
 		{ id: 'jual', label: 'Jual', m: series.jual, total: totJual },
+		{ id: 'persen', label: '% Jual dari penerimaan', m: series.jual.map((v, i) => persen(v, series.terima[i])), total: persen(totJual, totTerima) },
 		{ id: 'selisih', label: 'Selisih (terima − jual)', m: series.terima.map((v, i) => v - series.jual[i]), total: totTerima - totJual }
 	]);
+	/** angka diformat sesuai isi; baris persen sudah berupa teks */
+	const cellFmt = (v: number | string) => (typeof v === 'string' ? v : v ? fmt(v) : '');
 	const cols = $derived<Col<TRow>[]>([
 		{ key: 'label', label: isRp ? 'Rp' : 'Qty', value: (r) => r.label, filter: false, class: 'font-medium' },
-		...MON.slice(0, months).map((m, i): Col<TRow> => ({ key: `m${i + 1}`, label: m, align: 'right', value: (r) => r.m[i], format: (v) => (v ? fmt(v) : ''), filter: false })),
-		{ key: 'total', label: 'Setahun', align: 'right', value: (r) => r.total, format: fmt, filter: false, class: 'font-semibold' }
+		...MON.slice(0, months).map((m, i): Col<TRow> => ({ key: `m${i + 1}`, label: m, align: 'right', value: (r) => r.m[i], format: cellFmt, filter: false })),
+		{ key: 'total', label: 'Setahun', align: 'right', value: (r) => r.total, format: cellFmt, filter: false, class: 'font-semibold' }
 	]);
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 </script>
@@ -106,6 +111,7 @@
 			<div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
 				<span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-1)"></span>Penerimaan {fmtShort(totTerima)}</span>
 				<span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-2)"></span>Jual {fmtShort(totJual)}</span>
+				{#if totTerima > 0}<span>Jual = <b class="font-semibold text-stone-700 dark:text-stone-200">{persen(totJual, totTerima)}</b> dari penerimaan</span>{/if}
 				<span>{location}{loading && cur ? ' · memperbarui…' : ''}</span>
 			</div>
 		</div>
@@ -165,6 +171,9 @@
 						<p class="flex items-center gap-2"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-1)"></span><span class="flex-1 text-stone-500">Penerimaan</span><b class="tabular-nums">{fmtShort(t)}</b></p>
 						<p class="flex items-center gap-2"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-2)"></span><span class="flex-1 text-stone-500">Jual</span><b class="tabular-nums">{fmtShort(j)}</b></p>
 						<p class="mt-1.5 flex justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
+							<span class="text-stone-500">Jual dari penerimaan</span><span class="font-semibold tabular-nums">{persen(j, t) || '—'}</span>
+						</p>
+						<p class="flex justify-between">
 							<span class="text-stone-500">Selisih</span><span class="font-semibold tabular-nums {t - j < 0 ? 'text-rose-600 dark:text-rose-400' : ''}">{t - j < 0 ? '−' : ''}{fmtShort(Math.abs(t - j))}</span>
 						</p>
 					</div>
@@ -183,11 +192,11 @@
 				rowKey={(r) => r.id}
 				exportName="Penerimaan vs Jual {isRp ? 'Rp ' : ''}{kat ? kat + ' ' : ''}{location} {year}"
 				maxHeight="none"
-				rowClass={(r) => (r.id === 'selisih' ? 'text-stone-500' : '')}
+				rowClass={(r) => (r.id === 'selisih' || r.id === 'persen' ? 'text-stone-500' : '')}
 			/>
 		{/key}
 	{/if}
 </section>
 <p class="no-print mt-2 text-xs text-stone-400">
-	Penerimaan = qty nota TERIMA toko; Jual = qty nota JUAL tanpa nota batal (retur tidak dikurangkan). Isi Rp = qty × harga beli (kolom hjual master produk) untuk keduanya, supaya sebanding. Selisih positif = barang masuk lebih banyak dari yang terjual. Tahun = tahun dari tanggal akhir periode di atas.
+	Penerimaan = qty nota TERIMA toko; Jual = qty nota JUAL tanpa nota batal (retur tidak dikurangkan). Isi Rp = qty × harga beli (kolom hjual master produk) untuk keduanya, supaya sebanding. % Jual dari penerimaan = jual ÷ penerimaan × 100% (di atas 100% = terjual lebih banyak dari yang diterima bulan itu, stok lama ikut terjual; "—" = ada penjualan tanpa penerimaan). Selisih positif = barang masuk lebih banyak dari yang terjual. Tahun = tahun dari tanggal akhir periode di atas.
 </p>
