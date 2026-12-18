@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
-	 * Kartu di bawah pivot Mutasi Stok Toko: penerimaan (nota TERIMA) vs penjualan (nota JUAL) per bulan setahun, per kategori (tab).
-	 * Grafik batang berpasangan satu sumbu + tabel. Toko EQUALTREV Parahyangan; Rp = qty × harga beli. Data: toko-stock-report.ts tokoTerimaJual.
+	 * Kartu di bawah pivot Mutasi Stok Toko: penerimaan (nota TERIMA), jual (nota JUAL bayar TRANSFER / UTANG) & booking (nota JUAL lainnya)
+	 * per bulan setahun, per kategori (tab). Grafik 3 batang per bulan satu sumbu + tabel. Toko EQUALTREV Parahyangan; Rp = qty × harga beli.
+	 * Data: toko-stock-report.ts tokoTerimaJual.
 	 */
 	import { api } from '#lib/util/api.ts';
 	import { compact, money, num, short } from '#lib/util/format.ts';
@@ -39,23 +40,35 @@
 	let katSel = $state('');
 	const kat = $derived(cur?.cats.includes(katSel) ? katSel : '');
 
-	/** per bulan 1–12: [terima, jual] sesuai isi & kategori */
+	/** per bulan 1–12: terima, jual (TRANSFER / UTANG) & booking sesuai isi & kategori */
 	const series = $derived.by(() => {
 		const terima = Array(12).fill(0);
 		const jual = Array(12).fill(0);
-		if (!cur) return { terima, jual };
+		const booking = Array(12).fill(0);
+		if (!cur) return { terima, jual, booking };
+		const st = cur.stride ?? 6;
 		const ki = kat ? cur.cats.indexOf(kat) : -1;
-		for (let i = 0; i < cur.rows.length; i += 6) {
+		for (let i = 0; i < cur.rows.length; i += st) {
 			if (ki >= 0 && cur.rows[i] !== ki) continue;
 			const m = cur.rows[i + 1] - 1;
 			terima[m] += isRp ? cur.rows[i + 3] : cur.rows[i + 2];
 			jual[m] += isRp ? cur.rows[i + 5] : cur.rows[i + 4];
+			if (st >= 8) booking[m] += isRp ? cur.rows[i + 7] : cur.rows[i + 6];
 		}
-		return { terima, jual };
+		return { terima, jual, booking };
 	});
 	const months = $derived(cur?.months ?? 12);
-	const totTerima = $derived(series.terima.reduce((a, b) => a + b, 0));
-	const totJual = $derived(series.jual.reduce((a, b) => a + b, 0));
+	const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+	const totTerima = $derived(sum(series.terima));
+	const totJual = $derived(sum(series.jual));
+	const totBooking = $derived(sum(series.booking));
+	/** seri grafik: penerimaan, jual (hitam), booking (merah) — warna jual & booking sama dengan kartu Dashboard */
+	const SERIES = [
+		{ key: 'terima', label: 'Penerimaan', color: 'var(--viz-1)' },
+		{ key: 'jual', label: 'Jual', color: 'var(--viz-ink)' },
+		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)' }
+	] as const;
+	const totals = $derived({ terima: totTerima, jual: totJual, booking: totBooking });
 
 	/* ---------------- grafik batang berpasangan ---------------- */
 	let w = $state(720);
@@ -64,14 +77,14 @@
 	const iw = $derived(Math.max(10, w - pad.l - pad.r));
 	const ih = H - pad.t - pad.b;
 	const top = $derived.by(() => {
-		const max = Math.max(1, ...series.terima, ...series.jual);
+		const max = Math.max(1, ...series.terima, ...series.jual, ...series.booking);
 		const raw = max / 4;
 		const p = Math.pow(10, Math.floor(Math.log10(raw)));
 		return ([1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? p * 10) * 4;
 	});
 	const ticks = $derived([0, 1, 2, 3, 4].map((i) => (top / 4) * i));
 	const slot = $derived(iw / 12);
-	const bw = $derived(Math.max(3, Math.min(22, (slot - 10) / 2)));
+	const bw = $derived(Math.max(2, Math.min(18, (slot - 12) / 3)));
 	const y = (v: number) => pad.t + ih - (v / top) * ih;
 	/** batang dengan sudut atas membulat 4px, menempel di sumbu */
 	function bar(x: number, v: number) {
@@ -91,8 +104,10 @@
 	const tableRows = $derived<TRow[]>([
 		{ id: 'terima', label: 'Penerimaan', m: series.terima, total: totTerima },
 		{ id: 'jual', label: 'Jual', m: series.jual, total: totJual },
+		{ id: 'booking', label: 'Booking', m: series.booking, total: totBooking },
 		{ id: 'persen', label: '% Jual dari penerimaan', m: series.jual.map((v, i) => persen(v, series.terima[i])), total: persen(totJual, totTerima) },
-		{ id: 'selisih', label: 'Selisih (terima − jual)', m: series.terima.map((v, i) => v - series.jual[i]), total: totTerima - totJual }
+		{ id: 'persenb', label: '% Booking dari penerimaan', m: series.booking.map((v, i) => persen(v, series.terima[i])), total: persen(totBooking, totTerima) },
+		{ id: 'selisih', label: 'Selisih (terima − jual − booking)', m: series.terima.map((v, i) => v - series.jual[i] - series.booking[i]), total: totTerima - totJual - totBooking }
 	]);
 	/** angka diformat sesuai isi; baris persen sudah berupa teks */
 	const cellFmt = (v: number | string) => (typeof v === 'string' ? v : v ? fmt(v) : '');
@@ -107,11 +122,12 @@
 <section class="card mt-6 overflow-clip">
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
-			<h2 class="font-semibold">Penerimaan vs Jual per Bulan · {year}{kat ? ` · ${kat}` : ''}</h2>
+			<h2 class="font-semibold">Penerimaan, Jual & Booking per Bulan · {year}{kat ? ` · ${kat}` : ''}</h2>
 			<div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
-				<span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-1)"></span>Penerimaan {fmtShort(totTerima)}</span>
-				<span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-2)"></span>Jual {fmtShort(totJual)}</span>
-				{#if totTerima > 0}<span>Jual = <b class="font-semibold text-stone-700 dark:text-stone-200">{persen(totJual, totTerima)}</b> dari penerimaan</span>{/if}
+				{#each SERIES as sr (sr.key)}
+					<span class="inline-flex items-center gap-1.5"><span class="size-2.5 rounded-[3px]" style="background:{sr.color}"></span>{sr.label} {fmtShort(totals[sr.key])}</span>
+				{/each}
+				{#if totTerima > 0}<span>Jual = <b class="font-semibold text-stone-700 dark:text-stone-200">{persen(totJual, totTerima)}</b>, Booking = <b class="font-semibold text-stone-700 dark:text-stone-200">{persen(totBooking, totTerima)}</b> dari penerimaan</span>{/if}
 				<span>{location}{loading && cur ? ' · memperbarui…' : ''}</span>
 			</div>
 		</div>
@@ -147,18 +163,19 @@
 
 			<!-- grafik -->
 			<div class="relative w-full min-w-0" bind:clientWidth={w}>
-				<svg width={w} height={H} class="block" role="img" aria-label="Penerimaan dan jual per bulan {year}{kat ? `, kategori ${kat}` : ''}" onpointerleave={() => (hover = null)}>
+				<svg width={w} height={H} class="block" role="img" aria-label="Penerimaan, jual dan booking per bulan {year}{kat ? `, kategori ${kat}` : ''}" onpointerleave={() => (hover = null)}>
 					{#each ticks as t (t)}
 						<line x1={pad.l} x2={w - pad.r} y1={y(t)} y2={y(t)} stroke="var(--viz-grid)" />
 						<text x={pad.l - 8} y={y(t)} dy="0.32em" text-anchor="end" class="fill-stone-400 text-[10px] tabular-nums">{compact(t)}</text>
 					{/each}
 					{#each MON as m, i (m)}
-						{@const x0 = pad.l + slot * i + (slot - (bw * 2 + 2)) / 2}
+						{@const x0 = pad.l + slot * i + (slot - (bw * 3 + 4)) / 2}
 						<!-- area sentuh selebar slot bulan -->
 						<rect x={pad.l + slot * i} y={pad.t} width={slot} height={ih} fill={hover === i ? 'var(--viz-grid)' : 'transparent'} opacity="0.5" role="presentation" onpointerenter={() => (hover = i)} />
 						{#if i < months}
-							<path d={bar(x0, series.terima[i])} fill="var(--viz-1)" class="pointer-events-none" />
-							<path d={bar(x0 + bw + 2, series.jual[i])} fill="var(--viz-2)" class="pointer-events-none" />
+							{#each SERIES as sr, si (sr.key)}
+								<path d={bar(x0 + (bw + 2) * si, series[sr.key][i])} fill={sr.color} class="pointer-events-none" />
+							{/each}
 						{/if}
 						<text x={pad.l + slot * i + slot / 2} y={H - 8} text-anchor="middle" class="text-[10px] {i < months ? 'fill-stone-400' : 'fill-stone-300 dark:fill-stone-600'}">{m}</text>
 					{/each}
@@ -166,15 +183,20 @@
 				{#if hover != null && hover < months}
 					{@const t = series.terima[hover]}
 					{@const j = series.jual[hover]}
+					{@const b = series.booking[hover]}
 					<div class="pointer-events-none absolute top-0 z-10 w-52 -translate-x-1/2 rounded-xl border border-stone-200 bg-white/95 px-3 py-2.5 text-xs shadow-lg backdrop-blur dark:border-stone-700 dark:bg-stone-900/95" style="left:{tipLeft}px">
 						<p class="mb-1.5 text-stone-500">{MONTHS[hover]} {year}{kat ? ` · ${kat}` : ''}</p>
-						<p class="flex items-center gap-2"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-1)"></span><span class="flex-1 text-stone-500">Penerimaan</span><b class="tabular-nums">{fmtShort(t)}</b></p>
-						<p class="flex items-center gap-2"><span class="size-2.5 rounded-[3px]" style="background:var(--viz-2)"></span><span class="flex-1 text-stone-500">Jual</span><b class="tabular-nums">{fmtShort(j)}</b></p>
+						{#each SERIES as sr (sr.key)}
+							<p class="flex items-center gap-2"><span class="size-2.5 rounded-[3px]" style="background:{sr.color}"></span><span class="flex-1 text-stone-500">{sr.label}</span><b class="tabular-nums">{fmtShort(series[sr.key][hover])}</b></p>
+						{/each}
 						<p class="mt-1.5 flex justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
 							<span class="text-stone-500">Jual dari penerimaan</span><span class="font-semibold tabular-nums">{persen(j, t) || '—'}</span>
 						</p>
 						<p class="flex justify-between">
-							<span class="text-stone-500">Selisih</span><span class="font-semibold tabular-nums {t - j < 0 ? 'text-rose-600 dark:text-rose-400' : ''}">{t - j < 0 ? '−' : ''}{fmtShort(Math.abs(t - j))}</span>
+							<span class="text-stone-500">Booking dari penerimaan</span><span class="font-semibold tabular-nums">{persen(b, t) || '—'}</span>
+						</p>
+						<p class="flex justify-between">
+							<span class="text-stone-500">Selisih</span><span class="font-semibold tabular-nums {t - j - b < 0 ? 'text-rose-600 dark:text-rose-400' : ''}">{t - j - b < 0 ? '−' : ''}{fmtShort(Math.abs(t - j - b))}</span>
 						</p>
 					</div>
 				{/if}
@@ -190,13 +212,13 @@
 				search={false}
 				selectable={false}
 				rowKey={(r) => r.id}
-				exportName="Penerimaan vs Jual {isRp ? 'Rp ' : ''}{kat ? kat + ' ' : ''}{location} {year}"
+				exportName="Penerimaan Jual Booking {isRp ? 'Rp ' : ''}{kat ? kat + ' ' : ''}{location} {year}"
 				maxHeight="none"
-				rowClass={(r) => (r.id === 'selisih' || r.id === 'persen' ? 'text-stone-500' : '')}
+				rowClass={(r) => (r.id === 'selisih' || r.id.startsWith('persen') ? 'text-stone-500' : '')}
 			/>
 		{/key}
 	{/if}
 </section>
 <p class="no-print mt-2 text-xs text-stone-400">
-	Penerimaan = qty nota TERIMA toko; Jual = qty nota JUAL tanpa nota batal (retur tidak dikurangkan). Isi Rp = qty × harga beli (kolom hjual master produk) untuk keduanya, supaya sebanding. % Jual dari penerimaan = jual ÷ penerimaan × 100% (di atas 100% = terjual lebih banyak dari yang diterima bulan itu, stok lama ikut terjual; "—" = ada penjualan tanpa penerimaan). Selisih positif = barang masuk lebih banyak dari yang terjual. Tahun = tahun dari tanggal akhir periode di atas.
+	Penerimaan = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar TRANSFER / UTANG; Booking = nota JUAL lainnya (kosong / BOOKING / CASH); tanpa nota batal, retur tidak dikurangkan. Isi Rp = qty × harga beli (kolom hjual master produk) untuk semuanya, supaya sebanding. % dari penerimaan = jual (atau booking) ÷ penerimaan × 100% (di atas 100% = stok lama ikut terjual; "—" = ada penjualan tanpa penerimaan). Selisih positif = barang masuk lebih banyak dari yang terjual + booking. Tahun = tahun dari tanggal akhir periode di atas.
 </p>

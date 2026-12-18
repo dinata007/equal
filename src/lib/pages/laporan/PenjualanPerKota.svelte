@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
 	 * Report Customer: komposisi penjualan setahun per kota customer (grafik bulat, 20 kota terbesar + "Lainnya")
-	 * dan tabel semua kota. Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
+	 * dan tabel semua kota bentuk pivot (Jan–Des, Total, Porsi). Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
 	 * Klik kota (baris tabel / potongan grafik) → tabel di samping grafik berganti jadi rincian kota itu, dengan tab
 	 * Kategori (awal) / Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer) / Customer.
 	 * Data pivot yang sama dengan Analisa Penjualan per Customer (toko-report-penjualan.ts); kota dari master customer.
@@ -59,6 +59,47 @@
 		return list.sort((a, b) => b[measure] - a[measure] || a.kota.localeCompare(b.kota));
 	});
 
+	/* ---------------- pivot: nilai per bulan (Jan–Des) menurut isi terpilih ---------------- */
+	const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+	type Acc = { amt: number; qty: number; cust: Set<number>; mAmt: number[]; mQty: number[]; mCust: Set<number>[] };
+	const newAcc = (): Acc => ({ amt: 0, qty: 0, cust: new Set(), mAmt: Array(12).fill(0), mQty: Array(12).fill(0), mCust: Array.from({ length: 12 }, () => new Set<number>()) });
+	function addFact(a: Acc, i: number) {
+		const f = data!.facts;
+		const m = f[i + 2] - 1;
+		const ci = f[i + 1];
+		a.qty += f[i + 3];
+		a.amt += f[i + 4];
+		a.cust.add(ci);
+		a.mQty[m] += f[i + 3];
+		a.mAmt[m] += f[i + 4];
+		a.mCust[m].add(ci);
+	}
+	/** nilai per bulan & total sesuai isi; Customer = jumlah customer berbeda (bulan & setahun dihitung sendiri, tidak dijumlah) */
+	const monthsOf = (a: Acc) => (measure === 'amt' ? a.mAmt : measure === 'qty' ? a.mQty : a.mCust.map((x) => x.size));
+	const totalOf = (a: Acc) => (measure === 'amt' ? a.amt : measure === 'qty' ? a.qty : a.cust.size);
+	type PivotRow = { id: string; months: number[]; total: number; share: number };
+	const finish = <T extends PivotRow>(list: T[]) => {
+		const t = list.reduce((s, r) => s + r.total, 0);
+		for (const r of list) r.share = t ? (r.total / t) * 100 : 0;
+		return list;
+	};
+
+	/** tabel kota bentuk pivot */
+	type KotaRow = PivotRow & { kota: string };
+	const kotaRows = $derived.by<KotaRow[]>(() => {
+		if (!data) return [];
+		const kotas = data.kotas ?? [];
+		const m = new Map<string, Acc>();
+		for (let i = 0; i < data.facts.length; i += STRIDE) {
+			const kota = kotas[data.facts[i + 1]] ?? 'Tanpa kota';
+			let a = m.get(kota);
+			if (!a) m.set(kota, (a = newAcc()));
+			addFact(a, i);
+		}
+		const list = [...m.entries()].filter(([, a]) => a.amt || a.qty).map(([kota, a]) => ({ id: kota, kota, months: monthsOf(a), total: totalOf(a), share: 0 }));
+		return finish(list).sort((a, b) => b.total - a.total || a.kota.localeCompare(b.kota));
+	});
+
 	const topKeys = $derived(new Set(rows.slice(0, TOP).map((r) => r.kota)));
 	const slices = $derived.by<Slice[]>(() => {
 		const out: Slice[] = rows.slice(0, TOP).map((r, i) => ({ key: r.kota, label: r.kota, value: r[measure], color: colorOf(i) }));
@@ -67,7 +108,7 @@
 		return out;
 	});
 	/** klik segmen / legenda: tabel hanya kota itu (atau kota-kota di "Lainnya"); klik lagi untuk semua */
-	const shown = $derived(!selected ? rows : selected === OTHER ? rows.filter((r) => !topKeys.has(r.kota)) : rows.filter((r) => r.kota === selected));
+	const shown = $derived(!selected ? kotaRows : selected === OTHER ? kotaRows.filter((r) => !topKeys.has(r.kota)) : kotaRows.filter((r) => r.kota === selected));
 	const selectedLabel = $derived(selected === OTHER ? 'kota lainnya' : selected);
 
 	/* ---------------- rincian satu kota per department ---------------- */
@@ -75,7 +116,7 @@
 	/** tabel berganti jadi rincian kota (grafik ikut menandai kota itu) */
 	function openDetail(kota: string) {
 		// setiap buka kota mulai dari rincian per Kategori
-		if (detailKota !== kota) detailTabKey = 'kat';
+		if (detailKota !== kota) detailSel = ['kat'];
 		detailKota = kota;
 		selected = kota;
 	}
@@ -104,55 +145,66 @@
 		{ key: 'cust', label: 'Customer', idx: -1, withKat: false }
 	] as const;
 	type DetailTab = (typeof DETAIL_TABS)[number];
-	/** tab awal = Kategori; tab lain dipilih pengguna */
-	let detailTabKey = $state<DetailTab['key']>('kat');
-	const detailTab = $derived<DetailTab>(DETAIL_TABS.find((t) => t.key === detailTabKey) ?? DETAIL_TABS[0]);
+	type TabKey = DetailTab['key'];
+	/** tab yang aktif (boleh lebih dari satu, seperti Baris di pivot); awal = Kategori saja */
+	let detailSel = $state<TabKey[]>(['kat']);
+	function toggleTab(k: TabKey) {
+		// minimal satu tab tetap aktif
+		if (detailSel.includes(k)) {
+			if (detailSel.length > 1) detailSel = detailSel.filter((x) => x !== k);
+		} else detailSel = [...detailSel, k];
+	}
+	/** tab aktif urut tampil; Department / Nama Pendek Dept tanpa Kategori → kolom Kategori ikut (nama bisa sama di kategori lain) */
+	const activeTabs = $derived(DETAIL_TABS.filter((t) => detailSel.includes(t.key)));
+	const withKat = $derived(!detailSel.includes('kat') && activeTabs.some((t) => t.withKat));
+	const dimTabs = $derived<DetailTab[]>(withKat ? [DETAIL_TABS[0], ...activeTabs] : activeTabs);
+	const tabLabel = $derived(activeTabs.map((t) => t.label).join(' + '));
+	const tabKey = $derived(dimTabs.map((t) => t.key).join(','));
 	/** data dimuat sebelum server mengirim atribut tab ini (mis. nama pendek dept) → minta muat ulang, jangan tampilkan "-" semua */
-	const tabMissing = $derived(detailTab.idx >= 0 && !!data && data.designs.length > 0 && !data.designs.some((d) => d && d.length > detailTab.idx));
-	type DeptRow = { id: string; kat: string; dept: string; amt: number; qty: number; cust: number; share: number };
+	const missingTab = $derived(
+		!data || !data.designs.length ? undefined : activeTabs.find((t) => t.idx >= 0 && !data!.designs.some((d) => d && d.length > t.idx))
+	);
+	type DeptRow = PivotRow & { vals: string[] };
 	const deptRows = $derived.by<DeptRow[]>(() => {
 		if (!data || !detailOpen) return [];
 		const kotas = data.kotas ?? [];
-		const m = new Map<string, { kat: string; dept: string; amt: number; qty: number; cust: Set<number> }>();
+		const tabs = dimTabs;
+		const m = new Map<string, { vals: string[]; a: Acc }>();
 		for (let i = 0; i < data.facts.length; i += STRIDE) {
 			const ci = data.facts[i + 1];
 			if ((kotas[ci] ?? 'Tanpa kota') !== detailKota) continue;
-			const design = data.designs[data.facts[i]];
-			const kat = detailTab.withKat ? (design?.[0] ?? '-') : '';
-			// dept = nilai atribut tab terpilih (department / nama pendek / bahan / warna / size), atau nama customer di tab Customer
-			const idx: number = detailTab.idx;
-			const dept = idx < 0 ? (data.customers[ci] ?? '-') : ((design as string[] | undefined)?.[idx] ?? '-');
-			const key = `${kat}\x1f${dept}`;
+			const design = data.designs[data.facts[i]] as string[] | undefined;
+			// nilai tiap tab aktif: atribut design (kategori / department / nama pendek / bahan / warna / size) atau nama customer
+			const vals = tabs.map((t) => {
+				const idx: number = t.idx;
+				return idx < 0 ? (data!.customers[ci] ?? '-') : (design?.[idx] ?? '-');
+			});
+			const key = vals.join('');
 			let r = m.get(key);
-			if (!r) m.set(key, (r = { kat, dept, amt: 0, qty: 0, cust: new Set() }));
-			r.qty += data.facts[i + 3];
-			r.amt += data.facts[i + 4];
-			r.cust.add(ci);
+			if (!r) m.set(key, (r = { vals, a: newAcc() }));
+			addFact(r.a, i);
 		}
-		const list = [...m.entries()].map(([id, r]) => ({ id, kat: r.kat, dept: r.dept, amt: r.amt, qty: r.qty, cust: r.cust.size, share: 0 })).filter((r) => r.amt || r.qty);
-		const total = list.reduce((t, r) => t + r[measure], 0);
-		for (const r of list) r.share = total ? (r[measure] / total) * 100 : 0;
-		return list.sort((a, b) => b[measure] - a[measure] || a.kat.localeCompare(b.kat) || a.dept.localeCompare(b.dept));
+		const list = [...m.entries()].filter(([, r]) => r.a.amt || r.a.qty).map(([id, r]) => ({ id, vals: r.vals, months: monthsOf(r.a), total: totalOf(r.a), share: 0 }));
+		return finish(list).sort((a, b) => b.total - a.total || a.vals.join().localeCompare(b.vals.join()));
 	});
 	const detailTotal = $derived(rows.find((r) => r.kota === detailKota));
 
 	const fmt = $derived(measure === 'amt' ? short : measure === 'qty' ? (v: number) => `${num(v)} pcs` : (v: number) => `${num(v)} customer`);
 	const pct = (v: number) => `${v.toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`;
-	const columns = $derived<Col<Row>[]>([
-		{ key: 'kota', label: 'Kota', value: (r) => r.kota, class: 'font-medium' },
-		{ key: 'cust', label: 'Customer', align: 'right', value: (r) => r.cust, format: num, sum: true },
-		{ key: 'qty', label: 'Qty', align: 'right', value: (r) => r.qty, format: num, sum: true },
-		{ key: 'amt', label: 'Penjualan', align: 'right', value: (r) => r.amt, format: money, sum: true },
-		{ key: 'share', label: `Porsi ${MEASURES.find((x) => x.key === measure)?.label}`, align: 'right', value: (r) => r.share, format: pct, filter: false }
-	]);
+	/** kolom pivot: Jan–Des, Total, Porsi; jumlah customer tidak dijumlah antar baris (customer bisa ada di beberapa baris) */
+	const fmtCell = $derived(measure === 'amt' ? money : num);
+	function pivotCols<T extends PivotRow>(): Col<T>[] {
+		const additive = measure !== 'cust';
+		return [
+			...MONTHS.map((m, i): Col<T> => ({ key: `m${i + 1}`, label: m, align: 'right', value: (r) => r.months[i], format: (v) => (v ? fmtCell(v) : ''), sum: additive, filter: false })),
+			{ key: 'total', label: measure === 'cust' ? 'Setahun' : 'Total', align: 'right', value: (r) => r.total, format: (v) => fmtCell(v), sum: additive, class: 'font-semibold', filter: false },
+			{ key: 'share', label: 'Porsi', align: 'right', value: (r) => r.share, format: pct, filter: false }
+		];
+	}
+	const columns = $derived<Col<KotaRow>[]>([{ key: 'kota', label: 'Kota', value: (r) => r.kota, class: 'font-medium' }, ...pivotCols<KotaRow>()]);
 	const deptColumns = $derived<Col<DeptRow>[]>([
-		...(detailTab.withKat ? ([{ key: 'kat', label: 'Kategori', value: (r) => r.kat, filter: 'select', class: 'text-stone-500 dark:text-stone-400' }] satisfies Col<DeptRow>[]) : []),
-		{ key: 'dept', label: detailTab.label, value: (r) => r.dept, class: 'font-medium' },
-		// tab Customer: barisnya sudah per customer → kolom jumlah customer tidak perlu
-		...(detailTab.idx < 0 ? [] : ([{ key: 'cust', label: 'Customer', align: 'right', value: (r) => r.cust, format: num }] satisfies Col<DeptRow>[])),
-		{ key: 'qty', label: 'Qty', align: 'right', value: (r) => r.qty, format: num, sum: true },
-		{ key: 'amt', label: 'Penjualan', align: 'right', value: (r) => r.amt, format: money, sum: true },
-		{ key: 'share', label: `Porsi ${MEASURES.find((x) => x.key === measure)?.label}`, align: 'right', value: (r) => r.share, format: pct, filter: false }
+		...dimTabs.map((t, i): Col<DeptRow> => ({ key: `d_${t.key}`, label: t.label, value: (r) => r.vals[i], class: i === dimTabs.length - 1 ? 'font-medium' : 'text-stone-600 dark:text-stone-300' })),
+		...pivotCols<DeptRow>()
 	]);
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 </script>
@@ -180,9 +232,10 @@
 	{:else if !rows.length}
 		<div class="p-8 text-center text-sm text-stone-400">Tidak ada penjualan pada tahun {year}</div>
 	{:else}
-		<div class="grid gap-4 p-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
+		<!-- grafik + daftar kota di atas, tabel / detail kota di bawahnya -->
+		<div class="grid gap-4 p-4">
 			<div>
-				<Donut items={slices} {fmt} centerLabel={MEASURES.find((x) => x.key === measure)?.center ?? ''} {selected} onselect={(k) => {
+				<Donut items={slices} {fmt} columns={2} centerLabel={MEASURES.find((x) => x.key === measure)?.center ?? ''} {selected} onselect={(k) => {
 						// potongan kota: rincian kota itu (klik lagi = kembali); "Lainnya": tabel kota-kota kecil
 						if (selected === k) closeDetail();
 						else if (k === OTHER) ((detailKota = ''), (selected = OTHER));
@@ -194,43 +247,43 @@
 					<!-- rincian kota terpilih per department -->
 					<div class="mb-2 flex flex-wrap items-center justify-between gap-2">
 						<div class="min-w-0">
-							<p class="font-medium">Detail {detailKota} per {detailTab.label}</p>
+							<p class="font-medium">Detail {detailKota} per {tabLabel}</p>
 							<p class="text-xs text-stone-500">
 								{#if detailTotal}{num(detailTotal.cust)} customer · {num(detailTotal.qty)} pcs · Rp {money(detailTotal.amt)} ·{/if}
-								{num(deptRows.length)} {detailTab.label.toLowerCase()}
+								{num(deptRows.length)} baris
 							</p>
 						</div>
 						<button type="button" class="btn btn-ghost btn-sm" onclick={closeDetail}>← Semua kota</button>
 					</div>
 					<!-- tab rincian -->
-					<div class="scroll-tabs -mx-1 mb-2 flex gap-1 overflow-x-auto px-1" role="tablist" aria-label="Rincian kota per">
+					<div class="scroll-tabs -mx-1 mb-2 flex gap-1 overflow-x-auto px-1" role="group" aria-label="Rincian kota per (boleh pilih lebih dari satu)">
 						{#each DETAIL_TABS as t (t.key)}
 							<button
 								type="button"
-								role="tab"
-								aria-selected={detailTabKey === t.key}
-								class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition {detailTabKey === t.key ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-600 hover:text-stone-900 dark:bg-stone-800 dark:text-stone-300 dark:hover:text-stone-100'}"
-								onclick={() => (detailTabKey = t.key)}>{t.label}</button
+								aria-pressed={detailSel.includes(t.key)}
+								class="shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition {detailSel.includes(t.key) ? 'bg-stone-900 text-white dark:bg-stone-100 dark:text-stone-900' : 'bg-stone-100 text-stone-600 hover:text-stone-900 dark:bg-stone-800 dark:text-stone-300 dark:hover:text-stone-100'}"
+								onclick={() => toggleTab(t.key)}>{t.label}</button
 							>
 						{/each}
 					</div>
-					{#if tabMissing}
+					{#if missingTab}
 						<p class="rounded-xl bg-amber-50 px-3 py-6 text-center text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-							Data {detailTab.label.toLowerCase()} belum termuat. Muat ulang halaman (F5) untuk mengambil data terbaru.
+							Data {missingTab?.label.toLowerCase()} belum termuat. Muat ulang halaman (F5) untuk mengambil data terbaru.
 						</p>
 					{:else}
 					<div class="overflow-clip rounded-xl border border-stone-100 dark:border-stone-800">
-						{#key `${detailKota}|${measure}|${detailTabKey}`}
+						{#key `${detailKota}|${measure}|${tabKey}`}
 							<DataTable
-								id="report-customer:kota-{detailTabKey}"
+								id="report-customer:kota-pivot-{tabKey}"
 								rows={deptRows}
 								columns={deptColumns}
-								freeze={detailTab.withKat ? 2 : 1}
+								freeze={dimTabs.length}
 								selectable={false}
+								smallText
 								rowKey={(r) => r.id}
-								initialSort={{ key: measure, dir: -1 }}
-								searchPlaceholder="Cari {detailTab.withKat ? 'kategori atau ' : ''}{detailTab.label.toLowerCase()}…"
-								exportName="Penjualan {detailKota} per {detailTab.label} {location} {year}"
+								initialSort={{ key: 'total', dir: -1 }}
+								searchPlaceholder="Cari {dimTabs.map((t) => t.label.toLowerCase()).join(', ')}…"
+								exportName="Penjualan {detailKota} per {tabLabel} {location} {year}"
 								empty="Tidak ada penjualan"
 								pageSize={10}
 							/>
@@ -247,12 +300,14 @@
 					<div class="overflow-clip rounded-xl border border-stone-100 dark:border-stone-800">
 						{#key measure}
 							<DataTable
-								id="report-customer:kota"
+								id="report-customer:kota-pivot"
 								rows={shown}
 								{columns}
+								freeze={1}
 								selectable={false}
+								smallText
 								rowKey={(r) => r.id}
-								initialSort={{ key: measure, dir: -1 }}
+								initialSort={{ key: 'total', dir: -1 }}
 								searchPlaceholder="Cari kota…"
 								exportName="Penjualan per Kota {location} {year}"
 								empty="Tidak ada kota"
@@ -270,5 +325,5 @@
 
 <p class="no-print mt-2 text-xs text-stone-400">
 	Porsi penjualan setahun per kota customer (nota JUAL, tanpa nota batal); Rp = qty × harga − diskon per baris, Customer = jumlah customer berbeda yang membeli. Grafik menampilkan {TOP} kota terbesar, sisanya digabung
-	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna, size atau customer lewat tab; Customer di rincian = jumlah customer kota itu yang membeli baris tersebut. Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
+	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna, size atau customer lewat tab (boleh lebih dari satu, digabung seperti baris pivot); Tabel berbentuk pivot per bulan Jan–Des; isi Customer = jumlah customer berbeda yang membeli (per bulan & setahun dihitung sendiri, tidak dijumlah). Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
 </p>
