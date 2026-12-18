@@ -18,8 +18,18 @@
 		centerLabel,
 		selected = '',
 		onselect,
-		size = 176
-	}: { items: Slice[]; fmt: (v: number) => string; centerLabel: string; selected?: string; onselect?: (key: string) => void; size?: number } = $props();
+		size = 176,
+		columns = 1
+	}: {
+		items: Slice[];
+		fmt: (v: number) => string;
+		centerLabel: string;
+		selected?: string;
+		onselect?: (key: string) => void;
+		size?: number;
+		/** jumlah kolom legenda (2 = berdampingan mulai layar sm) */
+		columns?: 1 | 2;
+	} = $props();
 
 	let hover = $state<string | null>(null);
 	const total = $derived(items.reduce((s, i) => s + i.value, 0));
@@ -54,7 +64,8 @@
 	const dim = (key: string) => focusKey !== null && focusKey !== key;
 </script>
 
-<div class="flex flex-col items-center gap-5 sm:flex-row xl:flex-col">
+<!-- legenda 2 kolom: grafik tetap di samping legenda (dipakai selebar kartu) -->
+<div class="flex flex-col items-center gap-5 sm:flex-row {columns === 2 ? '' : 'xl:flex-col'}">
 	<div class="relative shrink-0" style="width:{size}px;height:{size}px">
 		<svg width={size} height={size} role="img" aria-label="Komposisi {centerLabel}: {items.map((i) => `${i.label} ${pctText(i.value)}`).join(', ')}">
 			{#if !total}
@@ -83,12 +94,12 @@
 		</div>
 	</div>
 
-	<ul class="w-full min-w-0 flex-1 space-y-0.5">
+	<ul class="w-full min-w-0 flex-1 {columns === 2 ? 'grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2' : 'space-y-0.5'}">
 		{#each items as it (it.key)}
 			<li>
 				<button
 					type="button"
-					class="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition hover:bg-stone-50 dark:hover:bg-stone-800/50 {selected === it.key
+					class="flex w-full items-center rounded-lg px-2 py-1.5 text-left transition {columns === 2 ? 'gap-2 text-xs' : 'gap-2.5 text-sm'} hover:bg-stone-50 dark:hover:bg-stone-800/50 {selected === it.key
 						? 'bg-stone-100 dark:bg-stone-800'
 						: ''} {dim(it.key) ? 'opacity-50' : ''}"
 					aria-pressed={selected === it.key}
@@ -101,7 +112,7 @@
 					<span class="size-2.5 shrink-0 rounded-[3px]" style="background:{it.color}"></span>
 					<span class="min-w-0 flex-1 truncate">{it.label}</span>
 					<span class="text-xs text-stone-400 tabular-nums">{fmt(it.value)}</span>
-					<span class="w-12 text-right font-medium tabular-nums">{pctText(it.value)}</span>
+					<span class="{columns === 2 ? 'w-10' : 'w-12'} text-right font-medium tabular-nums">{pctText(it.value)}</span>
 				</button>
 			</li>
 		{/each}
