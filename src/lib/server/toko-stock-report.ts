@@ -251,8 +251,13 @@ export interface TokoTerimaJual {
 	months: number;
 	/** nama kategori, urut penerimaan + jual terbesar */
 	cats: string[];
-	/** deret datar [indeks kategori, bulan 1–12, terima qty, terima Rp, jual qty, jual Rp, …] (6 angka per baris); Rp = qty × harga beli */
+	/**
+	 * deret datar [indeks kategori, bulan 1–12, terima qty, terima Rp, jual qty, jual Rp, booking qty, booking Rp, …] (8 angka per baris);
+	 * jual = nota JUAL jenis bayar TRANSFER / UTANG (HUTANG), booking = nota JUAL lainnya (kosong / BOOKING / CASH); Rp = qty × harga beli
+	 */
 	rows: number[];
+	/** jumlah angka per baris `rows` */
+	stride: number;
 }
 
 /**
@@ -274,8 +279,10 @@ export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, MONTH(g.tgl) m,
 		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty ELSE 0 END) terima_q,
 		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) terima_n,
-		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') THEN l.qty ELSE 0 END) jual_q,
-		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) jual_n
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) jual_q,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) jual_n,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND NOT UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) booking_q,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND NOT UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) booking_n
 		FROM T_TOKO1 g
 		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		JOIN M_PRODUK p ON p.produk_id = l.produk_id
@@ -288,12 +295,13 @@ export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<
 		HAVING SUM(l.qty) <> 0;`);
 	const recs = result.recordset as Record<string, any>[];
 	const weight = new Map<string, number>();
-	for (const r of recs) weight.set(String(r.kat), (weight.get(String(r.kat)) ?? 0) + Math.abs(+r.terima_q || 0) + Math.abs(+r.jual_q || 0));
+	for (const r of recs) weight.set(String(r.kat), (weight.get(String(r.kat)) ?? 0) + Math.abs(+r.terima_q || 0) + Math.abs(+r.jual_q || 0) + Math.abs(+r.booking_q || 0));
 	const cats = [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
 	const index = new Map(cats.map((k, i) => [k, i]));
 	const rows: number[] = [];
-	for (const r of recs) rows.push(index.get(String(r.kat))!, Number(r.m), +r.terima_q || 0, Math.round(+r.terima_n || 0), +r.jual_q || 0, Math.round(+r.jual_n || 0));
-	return { year: y, months: y === now.getFullYear() ? now.getMonth() + 1 : 12, cats, rows };
+	for (const r of recs)
+		rows.push(index.get(String(r.kat))!, Number(r.m), +r.terima_q || 0, Math.round(+r.terima_n || 0), +r.jual_q || 0, Math.round(+r.jual_n || 0), +r.booking_q || 0, Math.round(+r.booking_n || 0));
+	return { year: y, months: y === now.getFullYear() ? now.getMonth() + 1 : 12, cats, rows, stride: 8 };
 }
 
 export interface TokoJualTigaTahun {
