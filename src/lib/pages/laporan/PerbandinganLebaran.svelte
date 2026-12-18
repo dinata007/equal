@@ -1,14 +1,14 @@
 <script lang="ts">
 	/**
-	 * Perbandingan penjualan menjelang Idul Fitri: 4 bulan (120 hari, LEBARAN_DAYS) sebelum hari raya, tahun terpilih vs tahun lalu,
-	 * per bulan menjelang Lebaran (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, …, Bulan -4 = H-120 s.d. H-91),
+	 * Perbandingan penjualan menjelang Idul Fitri: 4 bulan (120 hari, LEBARAN_DAYS) sebelum tanggal acuan s.d. H-1, Th Skr vs Th Lalu.
+	 * Tanggal acuan tiap tahun bebas dipilih (satu tanggal), default tanggal Idul Fitri versi pemerintah (IDUL_FITRI); disimpan di browser.
+	 * Disejajarkan per 30 hari dihitung mundur dari tanggal akhir periode (Bulan -1 = H-30 s.d. H-1 dari hari sesudah tanggal akhir, …),
 	 * jadi bulan yang sama menjelang hari raya dibandingkan walau tanggal kalendernya bergeser. Isi Qty / Rp; baris per bulan
-	 * atau per kategori; grafik batang per bulan. Tanggal Idul Fitri default dari tabel pemerintah (IDUL_FITRI) dan bisa diubah;
-	 * perubahan disimpan di browser.
+	 * atau per kategori; grafik batang per bulan.
 	 */
 	import { api } from '#lib/util/api.ts';
 	import { addDays, date as fdate, money, num, short } from '#lib/util/format.ts';
-	import { IDUL_FITRI, LEBARAN_DAYS, LEBARAN_MONTH, LEBARAN_MONTHS } from '#lib/domain/idul-fitri.ts';
+	import { IDUL_FITRI, LEBARAN_DAYS, LEBARAN_MONTH } from '#lib/domain/idul-fitri.ts';
 	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
@@ -18,11 +18,11 @@
 	/** `report` = data yang sedang tampil, dibagikan ke Analisa Otomatis di halaman yang sama */
 	let { year, storeId, location, report = $bindable(null) }: { year: number; storeId: string; location: string; report?: LebaranReport | null } = $props();
 
-	const PERIODS = LEBARAN_DAYS / LEBARAN_MONTH;
 	const prevYear = $derived(year - 1);
 
-	/* ---------------- tanggal Idul Fitri (bisa diubah, disimpan di browser) ---------------- */
-	const STORE_KEY = 'report-penjualan:idul-fitri';
+	/* ---------------- tanggal acuan per tahun (bebas dipilih, default Idul Fitri versi pemerintah, disimpan di browser) ---------------- */
+	type Range = { from: string; to: string };
+	const STORE_KEY = 'report-penjualan:lebaran-tanggal';
 	function readOverrides(): Record<number, string> {
 		try {
 			return JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}');
@@ -31,10 +31,13 @@
 		}
 	}
 	let overrides = $state<Record<number, string>>(readOverrides());
+	/** tanggal acuan (hari raya) Th Lalu & Th Skr; periode = LEBARAN_DAYS hari sebelumnya s.d. H-1 */
 	const lebaran = $derived(overrides[year] ?? IDUL_FITRI[year] ?? '');
 	const prevLebaran = $derived(overrides[prevYear] ?? IDUL_FITRI[prevYear] ?? '');
+	const rangeOf = (lb: string): Range => (lb ? { from: addDays(lb, -LEBARAN_DAYS), to: addDays(lb, -1) } : { from: '', to: '' });
+	const cur = $derived(rangeOf(lebaran));
+	const prv = $derived(rangeOf(prevLebaran));
 	function setDate(y: number, v: string) {
-		if (v && Number(v.slice(0, 4)) !== y) return;
 		const next = { ...overrides };
 		if (!v || v === IDUL_FITRI[y]) delete next[y];
 		else next[y] = v;
@@ -46,6 +49,8 @@
 		}
 	}
 	const edited = $derived(overrides[year] != null || overrides[prevYear] != null);
+	/** pesan bila tanggal belum diisi */
+	const invalid = $derived(!prevLebaran ? 'Isi tanggal Idul Fitri Th Lalu untuk menampilkan perbandingan.' : !lebaran ? 'Isi tanggal Idul Fitri Th Skr untuk menampilkan perbandingan.' : '');
 
 	/* ---------------- data ---------------- */
 	let data = $state<LebaranReport | null>(null);
@@ -53,15 +58,15 @@
 	let error = $state('');
 	let requestNo = 0;
 	$effect(() => {
-		const [lb, lbp] = [lebaran, prevLebaran];
+		const [c, p, bad] = [cur, prv, invalid];
 		const current = ++requestNo;
-		if (!lb || !lbp) {
+		if (bad) {
 			data = report = null;
 			loading = false;
 			error = '';
 			return;
 		}
-		const params = new URLSearchParams({ mode: 'lebaran', year: String(year), store: storeId, lb, lbp });
+		const params = new URLSearchParams({ mode: 'lebaran', year: String(year), store: storeId, from: c.from, to: c.to, pfrom: p.from, pto: p.to });
 		loading = true;
 		error = '';
 		api<LebaranReport>(`/api/toko/report-penjualan?${params}`)
@@ -84,16 +89,19 @@
 	const fmt = $derived(measure === 'qty' ? num : money);
 	const fmtShort = $derived(measure === 'qty' ? (v: number) => num(v) : short);
 
-	/** hari ke-d sebelum Lebaran tahun terpilih sudah terjadi? (tahun berjalan: sisanya belum ada) */
-	const done = (d: number) => !data || addDays(data.lebaran, -d) <= data.asOf;
+	/** hari ke-d dari akhir periode tahun terpilih (1 = tanggal akhir) ada di periode & sudah terjadi? */
+	const done = (d: number) => !!data && d >= 1 && d <= data.days && addDays(data.lebaran, -d) <= data.asOf;
+	/** periode terpanjang dari kedua tahun → jumlah "bulan" (30 hari dihitung mundur dari akhir periode) */
+	const span = $derived(data ? Math.max(data.days, data.prevDays) : LEBARAN_DAYS);
+	const PERIODS = $derived(Math.max(1, Math.ceil(span / LEBARAN_MONTH)));
 	const pct = (cur: number, prev: number) => (prev ? ((cur - prev) / Math.abs(prev)) * 100 : null);
 	const dShort = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
 	const dmy = (s: string) => dShort.format(new Date(s + 'T00:00:00'));
 
 	/** nilai per hari ke-d (indeks 1–LEBARAN_DAYS) per tahun & per kategori */
 	const daily = $derived.by(() => {
-		const cur = Array(LEBARAN_DAYS + 1).fill(0);
-		const prev = Array(LEBARAN_DAYS + 1).fill(0);
+		const cur = Array(span + 1).fill(0);
+		const prev = Array(span + 1).fill(0);
 		const kat = new Map<string, { cur: number; prev: number; prevSame: number }>();
 		if (!data) return { cur, prev, kat };
 		for (const [yi, d, k, qty, amt] of data.rows) {
@@ -115,9 +123,13 @@
 	const months = $derived.by<MonthRow[]>(() => {
 		if (!data) return [];
 		const { cur, prev } = daily;
+		const lb = data;
+		/** tanggal hari ke-hi s.d. ke-lo dari akhir periode (dipotong ke panjang periode tahun itu) */
+		const dates = (end: string, days: number, hi: number, lo: number) => (lo > days ? '–' : `${dmy(addDays(end, -Math.min(hi, days)))} – ${dmy(addDays(end, -lo))}`);
 		return Array.from({ length: PERIODS }, (_, i) => {
-			const hi = LEBARAN_DAYS - LEBARAN_MONTH * i; // hari paling jauh di bulan ini
-			const lo = hi - LEBARAN_MONTH + 1;
+			const lo = LEBARAN_MONTH * (PERIODS - 1 - i) + 1; // hari terdekat ke akhir periode
+			const hi = Math.min(span, lo + LEBARAN_MONTH - 1); // hari paling jauh di bulan ini
+			const inCur = Math.max(0, Math.min(hi, lb.days) - lo + 1);
 			let c = 0, p = 0, pSame = 0, n = 0;
 			for (let d = lo; d <= hi; d++) {
 				p += prev[d];
@@ -128,13 +140,13 @@
 				i,
 				label: `Bulan -${PERIODS - i}`,
 				range: `H-${hi} s.d. H-${lo}`,
-				curDates: `${dmy(addDays(data!.lebaran, -hi))} – ${dmy(addDays(data!.lebaran, -lo))}`,
-				prevDates: `${dmy(addDays(data!.prevLebaran, -hi))} – ${dmy(addDays(data!.prevLebaran, -lo))}`,
+				curDates: dates(lb.lebaran, lb.days, hi, lo),
+				prevDates: dates(lb.prevLebaran, lb.prevDays, hi, lo),
 				cur: n ? c : null,
 				prev: p,
 				pct: n ? pct(c, pSame) : null,
 				diff: n ? c - pSame : null,
-				partial: n > 0 && n < LEBARAN_MONTH
+				partial: n > 0 && n < inCur
 			};
 		});
 	});
@@ -143,7 +155,7 @@
 	const curTotal = $derived(daily.cur.reduce((t, v) => t + v, 0));
 	const prevTotal = $derived(daily.prev.reduce((t, v) => t + v, 0));
 	const prevSame = $derived(daily.prev.reduce((t, v, d) => t + (d && done(d) ? v : 0), 0));
-	const started = $derived(!!data && done(LEBARAN_DAYS));
+	const started = $derived(!!data && done(data.days));
 	const complete = $derived(!!data && done(1));
 	const kats = $derived<KatRow[]>(
 		[...daily.kat.entries()]
@@ -225,7 +237,7 @@
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
 			<h2 class="font-semibold">Perbandingan Menjelang Idul Fitri</h2>
-			<p class="text-xs text-stone-500">{location} · {LEBARAN_MONTHS} bulan sebelum Idul Fitri · {year} vs {prevYear} · {measure === 'qty' ? 'qty (pcs)' : 'nilai jual (Rp)'}</p>
+			<p class="text-xs text-stone-500">{location} · periode menjelang Idul Fitri · {year} vs {prevYear} · {measure === 'qty' ? 'qty (pcs)' : 'nilai jual (Rp)'}</p>
 		</div>
 		<div class="no-print flex flex-wrap items-center gap-2">
 			<span class="text-xs text-stone-500">Isi:</span>
@@ -236,22 +248,21 @@
 	</div>
 
 	<div class="no-print flex flex-wrap items-end gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
-		<label class="block w-44">
-			<span class="mb-1 block text-xs text-stone-500">Idul Fitri {prevYear}</span>
-			<DateInput value={prevLebaran} compact min="{prevYear}-01-01" max="{prevYear}-12-31" ariaLabel="Tanggal Idul Fitri {prevYear}" onchange={(v) => setDate(prevYear, v)} />
-		</label>
-		<label class="block w-44">
-			<span class="mb-1 block text-xs text-stone-500">Idul Fitri {year}</span>
-			<DateInput value={lebaran} compact min="{year}-01-01" max="{year}-12-31" ariaLabel="Tanggal Idul Fitri {year}" onchange={(v) => setDate(year, v)} />
-		</label>
+		{#each [{ y: prevYear, lb: prevLebaran, r: prv, name: 'Idul Fitri Th Lalu' }, { y: year, lb: lebaran, r: cur, name: 'Idul Fitri Th Skr' }] as it (it.y)}
+			<label class="block w-48">
+				<span class="mb-1 block text-xs text-stone-500">{it.name}</span>
+				<DateInput value={it.lb} compact ariaLabel="Tanggal {it.name}" onchange={(v) => setDate(it.y, v)} />
+				{#if it.r.from}<span class="mt-1 block text-[11px] text-stone-400">periode {fdate(it.r.from)} – {fdate(it.r.to)}</span>{/if}
+			</label>
+		{/each}
 		{#if edited}
-			<button type="button" class="btn btn-ghost btn-sm" onclick={() => (setDate(year, ''), setDate(prevYear, ''))}>Kembalikan tanggal default</button>
+			<button type="button" class="btn btn-ghost btn-sm" onclick={() => (setDate(year, ''), setDate(prevYear, ''))}>Kembalikan tanggal Idul Fitri</button>
 		{/if}
 		{#if loading && data}<span class="text-xs text-stone-400">Memperbarui…</span>{/if}
 	</div>
 
-	{#if !lebaran || !prevLebaran}
-		<div class="p-6 text-center text-sm text-stone-500">Isi tanggal Idul Fitri {!prevLebaran ? prevYear : year} untuk menampilkan perbandingan.</div>
+	{#if invalid}
+		<div class="p-6 text-center text-sm text-stone-500">{invalid}</div>
 	{:else if error}
 		<div class="p-4 text-sm text-rose-600">{error}</div>
 	{:else if loading && !data}
@@ -259,14 +270,14 @@
 	{:else if data}
 		<div class="grid grid-cols-2 gap-3 p-3 lg:grid-cols-4">
 			<div class="rounded-xl bg-stone-50 p-3 dark:bg-stone-800/50">
-				<p class="text-xs text-stone-500">{prevYear} · {LEBARAN_MONTHS} bulan</p>
+				<p class="text-xs text-stone-500">{prevYear} · {num(data.prevDays)} hari</p>
 				<p class="mt-1 text-lg font-semibold tabular-nums" title={fmt(prevTotal)}>{fmtShort(prevTotal)}</p>
-				<p class="text-[11px] text-stone-400">{fdate(addDays(data.prevLebaran, -LEBARAN_DAYS))} – {fdate(addDays(data.prevLebaran, -1))}</p>
+				<p class="text-[11px] text-stone-400">{fdate(data.prevFrom)} – {fdate(data.prevTo)}</p>
 			</div>
 			<div class="rounded-xl bg-stone-50 p-3 dark:bg-stone-800/50">
-				<p class="text-xs text-stone-500">{year} · {LEBARAN_MONTHS} bulan{complete ? '' : ' (s.d. hari ini)'}</p>
+				<p class="text-xs text-stone-500">{year} · {num(data.days)} hari{complete ? '' : ' (s.d. hari ini)'}</p>
 				<p class="mt-1 text-lg font-semibold tabular-nums" title={fmt(curTotal)}>{started ? fmtShort(curTotal) : '—'}</p>
-				<p class="text-[11px] text-stone-400">{fdate(addDays(data.lebaran, -LEBARAN_DAYS))} – {fdate(addDays(data.lebaran, -1))}</p>
+				<p class="text-[11px] text-stone-400">{fdate(data.from)} – {fdate(data.to)}</p>
 			</div>
 			<div class="rounded-xl bg-stone-50 p-3 dark:bg-stone-800/50">
 				<p class="text-xs text-stone-500">Naik / turun</p>
@@ -357,6 +368,6 @@
 	{/if}
 </section>
 <p class="no-print mt-2 text-xs text-stone-400">
-	{LEBARAN_MONTHS} bulan = {LEBARAN_DAYS} hari sebelum Idul Fitri, hari raya tidak ikut. Tiap bulan = {LEBARAN_MONTH} hari dihitung mundur dari hari raya (Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, Bulan -3 = H-90 s.d. H-61, Bulan -4 = H-120 s.d. H-91), jadi dibanding bulan yang sama menjelang Idul Fitri tahun lalu walau tanggal kalendernya bergeser. Tanggal Idul Fitri versi pemerintah, bisa diubah di atas bila perlu. Nilai jual = qty × harga − diskon per baris (nota JUAL, tanpa nota batal); toko & brand sama untuk kedua tahun.
+	Periode = {LEBARAN_DAYS} hari sebelum tanggal Idul Fitri Th Lalu / Th Skr s.d. H-1, hari raya tidak ikut; tanggalnya bebas dipilih di atas (default tanggal versi pemerintah). Tiap bulan = {LEBARAN_MONTH} hari dihitung mundur dari tanggal akhir periode (H-1 = tanggal akhir; Bulan -1 = H-30 s.d. H-1, Bulan -2 = H-60 s.d. H-31, …), jadi dibanding bulan yang sama menjelang Idul Fitri tahun lalu walau tanggal kalendernya bergeser. Nilai jual = qty × harga − diskon per baris (nota JUAL, tanpa nota batal); toko & brand sama untuk kedua tahun.
 	{#if data && !complete}Tahun {year} belum lengkap: ± % hanya membandingkan hari yang sudah lewat dengan hari yang sama tahun lalu.{/if}
 </p>

@@ -20,6 +20,7 @@
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
 	import PerbandinganTahunLalu from './PerbandinganTahunLalu.svelte';
 	import PerbandinganLebaran from './PerbandinganLebaran.svelte';
+	import PerbandinganBulanan from './PerbandinganBulanan.svelte';
 	import LaporanPembayaran from './LaporanPembayaran.svelte';
 	import FastMoving from './FastMoving.svelte';
 	import AnalisaOtomatis from './AnalisaOtomatis.svelte';
@@ -126,6 +127,10 @@
 
 	<div class="mt-6">
 		<PerbandinganLebaran {year} {storeId} {location} bind:report={lebaran} />
+	</div>
+
+	<div class="mt-6">
+		<PerbandinganBulanan {year} {storeId} {location} />
 	</div>
 
 	<div class="mt-6">
