@@ -2,7 +2,7 @@
  * GET /api/toko/report-penjualan?year=2026[&store=T002]                 → pivot penjualan per atribut produk, customer & SPG
  * GET /api/toko/report-penjualan?mode=pembayaran&year=2026[&store=T002] → pembayaran customer per hari (dirangkum per hari / bulan di halaman)
  * GET /api/toko/report-penjualan?mode=fastmoving&year=2026[&store=T002] → qty per design per setengah bulan (kartu menampilkan satu bulan)
- * GET /api/toko/report-penjualan?mode=lebaran&year=2026&lb=2026-03-21&lbp=2025-03-31[&store=T002] → 120 hari (4 bulan) menjelang Idul Fitri, tahun ini vs tahun lalu
+ * GET /api/toko/report-penjualan?mode=lebaran&year=2026&from=2025-11-21&to=2026-03-20&pfrom=2024-12-01&pto=2025-03-30[&store=T002] → periode menjelang Idul Fitri, tahun ini vs tahun lalu
  */
 import { json } from '@sveltejs/kit';
 import { handle } from '#lib/server/http.ts';
@@ -18,6 +18,6 @@ export const GET = (event) =>
 		const mode = q.get('mode');
 		if (mode === 'pembayaran') return json(await tokoPembayaran(user, q.get('year'), q.get('store')));
 		if (mode === 'fastmoving') return json(await tokoFastMoving(user, q.get('year'), q.get('store')));
-		if (mode === 'lebaran') return json(await tokoLebaran(user, q.get('year'), q.get('store'), q.get('lb'), q.get('lbp')));
+		if (mode === 'lebaran') return json(await tokoLebaran(user, q.get('year'), q.get('store'), q.get('from'), q.get('to'), q.get('pfrom'), q.get('pto')));
 		return json(await tokoPivotPenjualan(user, q.get('year'), q.get('store')));
 	});

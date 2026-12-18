@@ -3,7 +3,7 @@
  * per atribut produk (kategori, bahan, warna, size, jenis, aplikasi, gender, supplier, model). Hanya baca.
  * Aturan sama dengan Dashboard: toko EQUALTREV saja, brand produk dalam cakupan pengguna.
  * - penjualan: T_TOKO1/2 JUAL, JUAL OL, KIRIM MP (sama dengan /api/penjualan), qty per baris detail
- * - stok: saldo S_AWAL_TOKO awal bulan + mutasi TERIMA / RETUR / JUAL / RETUR JUAL s.d. akhir periode (sama dengan /api/stok)
+ * - stok: saldo S_AWAL_TOKO awal bulan + mutasi TERIMA / RETUR / JUAL / RETUR JUAL / KOREKSI PLUS / KOREKSI MIN s.d. akhir periode (sama dengan /api/stok)
  * - tanggal terima: penerimaan (TERIMA) pertama tiap model di toko EQUALTREV, untuk umur produk
  */
 import type { SessionUser } from '#lib/domain/types.ts';
@@ -65,8 +65,8 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		       SUM(CASE WHEN a.tgl >= @f AND a.tgl < DATEADD(DAY, 1, @t) THEN (b.qty * b.harga) - ISNULL(b.disc_rp, 0) ELSE 0 END) amt_cur
 		INTO #sold
 		FROM T_TOKO1 a JOIN T_TOKO2 b ON a.site_id = b.site_id AND a.bukti = b.bukti
-		WHERE a.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP')
-		  AND (a.total > 0 OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = 'BOOKING')
+		WHERE a.tipe_trans IN ('JUAL', 'KIRIM MP')
+		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
 		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		  AND ((a.tgl >= @f AND a.tgl < DATEADD(DAY, 1, @t)) OR (a.tgl >= @pf AND a.tgl < DATEADD(DAY, 1, @pt)))
 		GROUP BY b.produk_id;
@@ -78,27 +78,29 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 			UNION ALL
 			SELECT l.produk_id,
 			       CASE
-			            WHEN g.tipe_trans = 'TERIMA' THEN l.qty
-			            WHEN g.tipe_trans = 'RETUR' THEN -l.qty
-			            WHEN g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
-			            WHEN g.tipe_trans = 'RETUR JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+			            WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty
+			            WHEN g.tipe_trans IN ('RETUR', 'RETUR TOKO') THEN -l.qty
+			            WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
+			            WHEN g.tipe_trans IN ('RETUR JUAL', 'RETUR MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+			            WHEN g.tipe_trans = 'KOREKSI PLUS' THEN l.qty
+			            WHEN g.tipe_trans = 'KOREKSI MIN' THEN -l.qty
 			            ELSE 0
 			       END
 			FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 			WHERE g.tgl >= @anchor AND g.tgl < DATEADD(DAY, 1, @t)
 			  AND g.toko_id IN ${EQUAL_TOKO_IDS}
-			  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+			  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		) x GROUP BY produk_id;
 
 		-- per artikel: tanggal pertama kali diterima toko (TERIMA) & tanggal jual terakhir, s.d. akhir periode
 		SELECT l.produk_id,
-		       MIN(CASE WHEN g.tipe_trans = 'TERIMA' THEN g.tgl END) tgl_terima,
-		       MAX(CASE WHEN g.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP') AND (g.total > 0 OR UPPER(ISNULL(g.tipe_bayar, 'BOOKING')) = 'BOOKING') THEN g.tgl END) tgl_jual
+		       MIN(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN g.tgl END) tgl_terima,
+		       MAX(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN g.tgl END) tgl_jual
 		INTO #dates
 		FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		WHERE g.tgl < DATEADD(DAY, 1, @t)
 		  AND g.toko_id IN ${EQUAL_TOKO_IDS}
-		  AND g.tipe_trans IN ('TERIMA', 'JUAL', 'JUAL OL', 'KIRIM MP')
+		  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'JUAL', 'KIRIM MP')
 		GROUP BY l.produk_id;
 
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM S_AWAL_TOKO a WHERE CAST(a.periode AS date) = @anchor AND a.toko_id IN ${EQUAL_TOKO_IDS}) THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END ready;
@@ -152,7 +154,7 @@ async function run(from: string, to: string, pfrom: string, pto: string, scope: 
 		SELECT RTRIM(a.model_id) mdl, CONVERT(char(10), MIN(g.tgl), 23) d
 		FROM T_TOKO1 g JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		JOIN #art a ON a.produk_id = l.produk_id
-		WHERE g.tipe_trans = 'TERIMA' AND g.toko_id IN ${EQUAL_TOKO_IDS}
+		WHERE g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') AND g.toko_id IN ${EQUAL_TOKO_IDS}
 		GROUP BY a.model_id;`);
 	const [readyRows, rows, recvRows] = r.recordsets as unknown as [{ ready: boolean }[], Record<string, any>[], { mdl: string; d: string }[]];
 	const received = new Map(recvRows.map((x) => [String(x.mdl).trim(), String(x.d ?? '').trim()]));

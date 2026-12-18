@@ -1,6 +1,6 @@
 /**
  * Data penjualan untuk Dashboard (beranda). Hanya baca, langsung dari tabel aplikasi lama.
- * Penjualan kotor dari transaksi toko (T_TOKO1/2); retur tidak mengurangi angka penjualan.
+ * Penjualan kotor dari transaksi toko (T_TOKO1/2): nota JUAL + KIRIM MP selain BATAL (sama dengan rumus stok); retur tidak mengurangi angka penjualan.
  * Nilai baris = (qty × harga) - disc_rp per baris detail.
  * Hasil dikirim per (tanggal, channel, kategori, produk) dan disaring cakupan brand pengguna.
  */
@@ -48,8 +48,8 @@ const SOURCES = `
 	       (b.qty * b.harga) - ISNULL(b.disc_rp, 0) raw
 	INTO #s0
 	FROM T_TOKO1 a JOIN T_TOKO2 b ON a.site_id = b.site_id AND a.bukti = b.bukti
-	WHERE a.tipe_trans IN ('JUAL', 'JUAL OL', 'KIRIM MP')
-	  AND (a.total > 0 OR UPPER(ISNULL(a.tipe_bayar, 'BOOKING')) = 'BOOKING')
+	WHERE a.tipe_trans IN ('JUAL', 'KIRIM MP')
+	  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
 	  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 	  AND a.tgl >= @f AND a.tgl < @t;
 `;
@@ -88,7 +88,7 @@ async function run(from: string, to: string, scope: string[] | null, brandOverri
 		WHERE EXISTS (
 			SELECT 1 FROM T_TOKO1 a
 			WHERE a.site_id = c.site_id AND a.cust_id = c.cust_id
-			  AND a.tipe_trans IN ('JUAL', 'JUAL OL')
+			  AND a.tipe_trans IN ('JUAL', 'KIRIM MP')
 			  AND ${customerBrand} ${customerBrandFilter}
 		);
 		SELECT item, MIN(model) model FROM #s WHERE model IS NOT NULL GROUP BY item;`);

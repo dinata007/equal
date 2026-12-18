@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
-	 * Laporan fast moving per bulan: pilih bulan di atas tabel; qty (atau Rp) per design di tgl 1–15 & 16–akhir bulan itu,
-	 * urut sell-through terbesar. 10 baris per halaman. Data dari toko-report-fastmoving.ts (periode setengah bulan setahun).
+	 * Laporan fast moving per bulan: pilih bulan di atas tabel → design yang pertama kali diterima toko di bulan itu; qty & status per 10 hari
+	 * sejak tgl terima pertama (hari 1–10 s.d. 51–60), urut qty terjual bulan itu terbanyak. 10 baris per halaman. Data dari toko-report-fastmoving.ts (periode 10 hari setahun).
 	 */
-	import { money, num, short } from '#lib/util/format.ts';
+	import { addDays, date, num } from '#lib/util/format.ts';
 	import type { FastMovingReport } from '#lib/server/toko-report-fastmoving.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
@@ -13,7 +13,6 @@
 	const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 	const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
-	let measure = $state<'qty' | 'amt'>('qty');
 	let query = $state('');
 
 	const y = $derived(data?.year ?? year);
@@ -23,25 +22,31 @@
 	/** bulan terpilih (1–12); belum dipilih / melewati bulan berjalan → bulan terakhir */
 	let monthSel = $state<number | null>(null);
 	const month = $derived(monthSel != null && monthSel <= maxMonth ? monthSel : maxMonth);
-	const lastDay = $derived(new Date(Date.UTC(y, month, 0)).getUTCDate());
-	/** dua periode setengah bulan di bulan terpilih: indeks periode server = (bulan − 1) × 2 + 0/1 */
-	const halves = $derived.by(() => {
-		const today = asOf && +asOf.slice(5, 7) === month ? +asOf.slice(8, 10) : null;
-		return [
-			{ p: (month - 1) * 2, from: 1, to: 15 },
-			{ p: (month - 1) * 2 + 1, from: 16, to: lastDay }
-		]
-			.filter((h) => today == null || h.from <= today)
-			.map((h) => {
-				const partial = today != null && today < h.to;
-				return { p: h.p, label: `${h.from}–${partial ? today : h.to} ${MON[month - 1]}${partial ? '*' : ''}` };
-			});
-	});
-
 	type Status = 'Fast' | 'Mid' | 'Slow' | '-';
-	type Row = { id: string; rank: number; design: string; kat: string; qty: [number, number]; amt: [number, number]; totalQty: number; totalAmt: number; terima: number; jual: number; st: number | null; status: Status };
+	/** qty & sell-through per 10 hari sejak tgl terima pertama: null = periode belum dimulai / belum ada terima */
+	type Win = { qty: number; st: number | null; status: Status; partial: boolean } | null;
+	type Row = {
+		id: string;
+		rank: number;
+		design: string;
+		kat: string;
+		/** tgl terima pertama design di toko ('' = tidak ada catatan terima) */
+		d0: string;
+		/** qty / nilai jual tgl 1–10, 11–20, 21–akhir bulan terpilih */
+		qty: number[];
+		amt: number[];
+		totalQty: number;
+		totalAmt: number;
+		/** diterima & terjual sejak terima pertama s.d. hari ini */
+		terima: number;
+		jual: number;
+		/** hari 1–10, 11–20, …, 51–60 sejak tgl terima pertama */
+		win: Win[];
+	};
 
-	/** sell-through = terjual ÷ diterima toko (kumulatif); ≥ 80% Fast, ≥ 60% Mid, di bawahnya Slow; tanpa data terima → "-" */
+	/** jumlah kolom 10 hari sejak terima (6 = s.d. hari ke-60; sama dengan FAST_WINDOWS di server) */
+	const WINDOWS = 6;
+	/** sell-through (per 10 hari): ≥ 80% Fast, ≥ 60% Mid, di bawahnya Slow; tidak ada barang tersedia → "-" */
 	const statusOf = (st: number | null): Status => (st == null ? '-' : st >= 80 ? 'Fast' : st >= 60 ? 'Mid' : 'Slow');
 	const STATUS_CLS: Record<Status, string> = {
 		Fast: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
@@ -50,87 +55,112 @@
 		'-': 'text-stone-400'
 	};
 
-	/** diterima & terjual kumulatif s.d. akhir bulan terpilih, per indeks design */
-	const stUpTo = $derived.by(() => {
-		const m = new Map<number, [number, number]>();
-		const st = data?.stMonths;
-		if (!st) return null;
-		for (let i = 0; i < st.length; i += 4) {
-			if (st[i + 1] > month) continue;
-			const t = m.get(st[i]) ?? [0, 0];
-			t[0] += st[i + 2];
-			t[1] += st[i + 3];
-			m.set(st[i], t);
+	/** per indeks design: [diterima, terjual] per 10 hari sejak terima pertama (indeks 0–5; 6 = sesudah hari ke-60) */
+	const weeks = $derived.by(() => {
+		const m = new Map<number, [number, number][]>();
+		const w = data?.stWindows;
+		if (!w) return m;
+		for (let i = 0; i < w.length; i += 4) {
+			let t = m.get(w[i]);
+			if (!t) m.set(w[i], (t = Array.from({ length: WINDOWS + 1 }, () => [0, 0] as [number, number])));
+			const k = Math.min(w[i + 1], WINDOWS);
+			t[k][0] += w[i + 2];
+			t[k][1] += w[i + 3];
 		}
 		return m;
 	});
 
+	/**
+	 * sell-through per 10 hari sejak d0 (bukan kumulatif): terjual di 10 hari itu ÷ barang tersedia di 10 hari itu
+	 * (sisa awal = diterima − terjual sebelumnya, + diterima di 10 hari itu); belum dimulai → null, masih berjalan → partial
+	 */
+	function windowsOf(d0: string, wk: [number, number][] | undefined, today: string): Win[] {
+		let sisa = 0;
+		return Array.from({ length: WINDOWS }, (_, k): Win => {
+			const [terima, qty] = wk?.[k] ?? [0, 0];
+			const avail = sisa + terima;
+			sisa = avail - qty;
+			if (!d0 || addDays(d0, 10 * k) > today) return null;
+			const st = avail > 0 ? (qty / avail) * 100 : null;
+			// qty = terjual di 10 hari itu saja (hari 1–10 termasuk jual sebelum tgl terima)
+			return { qty, st, status: statusOf(st), partial: addDays(d0, 10 * k + 9) > today };
+		});
+	}
+
 	const rows = $derived.by<Row[]>(() => {
 		if (!data) return [];
-		const map = new Map<number, Row>();
 		const { designs, facts } = data;
-		const p0 = (month - 1) * 2;
+		const today = data.today ?? data.asOf ?? `${y}-12-31`;
+		/** hanya design yang pertama kali diterima toko di bulan terpilih */
+		const ym = `${y}-${String(month).padStart(2, '0')}`;
+		const map = new Map<number, Row>();
+		designs.forEach(([id, design, kat, , , d0 = ''], di) => {
+			if (d0.slice(0, 7) !== ym) return;
+			const wk = weeks.get(di);
+			const [terima, jual] = (wk ?? []).reduce((s, [t, j]) => [s[0] + t, s[1] + j], [0, 0]);
+			map.set(di, { id, rank: 0, design, kat, d0, qty: [0, 0, 0], amt: [0, 0, 0], totalQty: 0, totalAmt: 0, terima, jual, win: windowsOf(d0, wk, today) });
+		});
+		// qty / nilai jual di bulan terpilih (tgl 1–10, 11–20, 21–akhir)
+		const p0 = (month - 1) * 3;
 		for (let i = 0; i < facts.length; i += 4) {
-			const [di, p, q, a] = [facts[i], facts[i + 1], facts[i + 2], facts[i + 3]];
-			if (p !== p0 && p !== p0 + 1) continue;
-			let row = map.get(di);
-			if (!row) {
-				const [id, design, kat, terimaY, jualY] = designs[di] ?? ['-', '-', '-', 0, 0];
-				const [terima, jual] = stUpTo ? (stUpTo.get(di) ?? [0, 0]) : [terimaY, jualY];
-				const st = terima > 0 ? (jual / terima) * 100 : null;
-				map.set(di, (row = { id, rank: 0, design, kat, qty: [0, 0], amt: [0, 0], totalQty: 0, totalAmt: 0, terima, jual, st, status: statusOf(st) }));
-			}
-			row.qty[p - p0] += q;
-			row.amt[p - p0] += a;
-			row.totalQty += q;
-			row.totalAmt += a;
+			const p = facts[i + 1];
+			const row = p >= p0 && p <= p0 + 2 && map.get(facts[i]);
+			if (!row) continue;
+			row.qty[p - p0] += facts[i + 2];
+			row.amt[p - p0] += facts[i + 3];
+			row.totalQty += facts[i + 2];
+			row.totalAmt += facts[i + 3];
 		}
-		// peringkat = sell-through terbesar (tanpa data terima di akhir), lalu qty sebulan terbanyak
-		const list = [...map.values()].filter((r) => r.totalQty > 0).sort((a, b) => (b.st ?? -1) - (a.st ?? -1) || b.totalQty - a.totalQty || b.totalAmt - a.totalAmt || a.design.localeCompare(b.design));
+		// peringkat = qty terjual bulan ini (tgl 1–10 + 11–20 + 21–akhir) terbanyak; sama banyak → 1–10, 11–20, 21–akhir, lalu nilai jual
+		const list = [...map.values()].sort(
+			(a, b) => b.totalQty - a.totalQty || b.qty[0] - a.qty[0] || b.qty[1] - a.qty[1] || b.qty[2] - a.qty[2] || b.totalAmt - a.totalAmt || a.design.localeCompare(b.design)
+		);
 		list.forEach((r, i) => (r.rank = i + 1));
 		return list;
 	});
 
-	const fmtCell = (v: number) => (v ? (measure === 'qty' ? num(v) : short(v)) : '');
 	const columns = $derived<Col<Row>[]>([
 		{ key: 'rank', label: '#', align: 'right', value: (r) => r.rank, format: num, filter: false, width: 44 },
 		{ key: 'design', label: 'Nama Design', value: (r) => r.design, class: 'font-medium' },
 		{ key: 'kat', label: 'Kategori', value: (r) => r.kat },
-		...halves.map(
-			(h, i): Col<Row> => ({
-				key: `h${i + 1}`,
-				label: h.label,
-				align: 'right',
-				value: (r) => (measure === 'qty' ? r.qty[i] : r.amt[i]),
-				format: fmtCell,
-				sum: true,
-				filter: false
-			})
-		),
-		{ key: 'totalQty', label: 'Total Qty', align: 'right', value: (r) => r.totalQty, format: num, sum: true, class: 'font-semibold', filter: false },
-		{ key: 'totalAmt', label: 'Total Rp', align: 'right', value: (r) => r.totalAmt, format: money, sum: true, filter: false },
-		{ key: 'terima', label: 'Diterima s.d.', align: 'right', value: (r) => r.terima, format: num, sum: true, filter: false },
-		{ key: 'jual', label: 'Terjual s.d.', align: 'right', value: (r) => r.jual, format: num, sum: true, filter: false },
-		{ key: 'st', label: 'Sell-through', align: 'right', value: (r) => r.st ?? '', format: (v) => (v === '' ? '–' : `${Math.round(v)}%`), filter: false },
-		{ key: 'status', label: 'Status', value: (r) => r.status, cell: statusCell, filter: 'select' }
+		{ key: 'd0', label: 'Tgl Terima', value: (r) => r.d0, format: (v) => (v ? date(v) : '–'), filter: 'date' },
+		...Array.from({ length: WINDOWS }, (_, k): Col<Row>[] => {
+			const mg = `Hari ${k * 10 + 1}–${k * 10 + 10}`;
+			return [
+				// qty terjual di 10 hari itu, lalu status (sell-through 10 hari itu)
+				{ key: `q${k + 1}`, label: `Qty ${mg}`, align: 'right', value: (r) => (r.win[k] ? r.win[k].qty : ''), format: (v) => (v === '' ? '' : num(v)), sum: true, filter: false },
+				// nilai = status (filter pilihan Fast/Mid/Slow; urut Fast → Mid → Slow), tampil status + sell-through %
+				{ key: `w${k + 1}`, label: `Status ${mg}`, value: (r) => r.win[k]?.status ?? '', cell: winCells[k], filter: 'select' }
+			];
+		}).flat(),
+		{ key: 'terima', label: 'Diterima', align: 'right', value: (r) => r.terima, format: num, sum: true, filter: false },
+		{ key: 'jual', label: 'Terjual', align: 'right', value: (r) => r.jual, format: num, sum: true, filter: false },
+		// terjual ÷ diterima sejak terima pertama s.d. hari ini
+		{ key: 'pct', label: '% Terjual', align: 'right', value: (r) => (r.terima > 0 ? (r.jual / r.terima) * 100 : ''), format: (v) => (v === '' ? '–' : `${Math.round(v)}%`), filter: false }
 	]);
-	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
+	const winCells = [win1, win2, win3, win4, win5, win6];
 </script>
 
-{#snippet statusCell(r: Row)}<span class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold {STATUS_CLS[r.status]}">{r.status}</span>{/snippet}
+{#snippet winCell(w: Win)}
+	{#if w}
+		<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+			<span class="inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold {STATUS_CLS[w.status]}">{w.status}</span>
+			<span class="text-stone-500 tabular-nums">{w.st == null ? '–' : `${Math.round(w.st)}%`}{w.partial ? '*' : ''}</span>
+		</span>
+	{/if}
+{/snippet}
+{#snippet win1(r: Row)}{@render winCell(r.win[0])}{/snippet}
+{#snippet win2(r: Row)}{@render winCell(r.win[1])}{/snippet}
+{#snippet win3(r: Row)}{@render winCell(r.win[2])}{/snippet}
+{#snippet win4(r: Row)}{@render winCell(r.win[3])}{/snippet}
+{#snippet win5(r: Row)}{@render winCell(r.win[4])}{/snippet}
+{#snippet win6(r: Row)}{@render winCell(r.win[5])}{/snippet}
 
 <section class="card overflow-clip">
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
 			<h2 class="font-semibold">Fast Moving per Design · {MONTH_NAMES[month - 1]} {y}</h2>
-			<p class="text-xs text-stone-500">{location} · {num(rows.length)} design terjual · urut sell-through terbesar</p>
-		</div>
-		<div class="no-print flex items-center gap-2">
-			<span class="text-xs text-stone-500">Isi:</span>
-			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Isi fast moving">
-				<button type="button" class={segCls(measure === 'qty')} aria-pressed={measure === 'qty'} onclick={() => (measure = 'qty')}>Qty</button>
-				<button type="button" class={segCls(measure === 'amt')} aria-pressed={measure === 'amt'} onclick={() => (measure = 'amt')}>Rp</button>
-			</div>
+			<p class="text-xs text-stone-500">{location} · {num(rows.length)} design pertama kali diterima bulan ini · status per 10 hari sejak terima · urut qty terjual bulan ini terbanyak</p>
 		</div>
 	</div>
 	<!-- pilihan bulan -->
@@ -153,8 +183,8 @@
 	{:else if loading && !data}
 		<div class="p-8 text-center text-sm text-stone-500">Memuat fast moving…</div>
 	{:else}
-		<!-- kolom periode berubah format saat isi berubah → tabel dibuat ulang -->
-		{#key `${measure}|${month}|${halves.length}`}
+		<!-- ganti bulan → tabel dibuat ulang (filter & halaman kembali ke awal) -->
+		{#key month}
 			<DataTable
 				id="report-penjualan:fastmoving-bulan"
 				{rows}
@@ -167,15 +197,16 @@
 				initialSort={{ key: 'rank', dir: 1 }}
 				searchPlaceholder="Cari design atau kategori…"
 				exportName="Fast Moving per Design {location} {MONTH_NAMES[month - 1]} {y}"
-				empty="Tidak ada penjualan pada {MONTH_NAMES[month - 1]} {y}"
+				empty="Tidak ada design yang pertama kali diterima pada {MONTH_NAMES[month - 1]} {y}"
 				pageSize={10}
 			/>
 		{/key}
 	{/if}
 </section>
 <p class="no-print mt-2 text-xs text-stone-400">
-	Qty / nilai jual per design (nota JUAL, tanpa nota batal) pada bulan terpilih, dibagi tgl 1–15 dan 16–akhir bulan.
-	{#if asOf}* = periode berjalan, s.d. hari ini.{/if} Peringkat (#) = sell-through terbesar (sama besar → qty sebulan terbanyak; tanpa catatan terima di akhir); 10 design per halaman.
-	Sell-through = qty terjual ÷ qty diterima toko (nota TERIMA), keduanya kumulatif s.d. akhir bulan terpilih (bulan berjalan: s.d. hari ini): 80% atau lebih = Fast,
-	60%–80% = Mid, di bawah 60% = Slow; "-" bila tidak ada catatan terima.
+	Hanya design yang pertama kali diterima toko (nota TERIMA pertama) pada bulan terpilih. Penjualan = nota JUAL + KIRIM MP, tanpa nota batal.
+	Peringkat (#) = qty terjual pada bulan terpilih terbanyak{#if asOf} (bulan berjalan: s.d. hari ini){/if}; sama banyak → yang lebih banyak di tgl 1–10, lalu 11–20, 21–akhir, lalu nilai jual; 10 design per halaman.
+	Hari 1–10 s.d. 51–60 dihitung dari Tgl Terima (nota TERIMA pertama design di toko = hari 1): Qty = terjual di 10 hari itu; Status = sell-through 10 hari itu saja,
+	qty terjual di 10 hari itu ÷ barang tersedia (sisa dari periode sebelumnya = diterima − terjual, ditambah yang diterima di 10 hari itu) (* = 10 hari yang masih berjalan, s.d. hari ini; kosong = belum sampai). Diterima / Terjual = sejak terima pertama s.d. hari ini; % Terjual = Terjual ÷ Diterima.
+	80% atau lebih = Fast, 60%–80% = Mid, di bawah 60% = Slow; "-" bila tidak ada barang tersedia.
 </p>

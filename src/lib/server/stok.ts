@@ -1,6 +1,6 @@
 /**
  * Posisi stok toko untuk Dashboard. Hanya baca, mengikuti rumus laporan PowerBuilder w_02b_r01_acc /
- * d_02b_r01_acc: saldo S_AWAL_TOKO + mutasi TERIMA, RETUR, JUAL, dan RETUR JUAL.
+ * d_02b_r01_acc: saldo S_AWAL_TOKO + mutasi TERIMA, RETUR, JUAL, RETUR JUAL, KOREKSI PLUS & KOREKSI MIN (stock opname).
  * Nilai akhir = qty × M_PRODUK.hjual. Di Equal kolom hjual dianggap Harga Beli (di DataWindow tersebut juga dipetakan sebagai hbeli).
  */
 import type { SessionUser } from '#lib/domain/types.ts';
@@ -48,19 +48,21 @@ async function run(to: string, scope: string[] | null): Promise<StokData> {
 		StoreMovement AS (
 			SELECT l.produk_id,
 			       SUM(CASE
-			            WHEN g.tipe_trans = 'TERIMA' THEN l.qty
-			            WHEN g.tipe_trans = 'RETUR' THEN -l.qty
-			            WHEN g.tipe_trans = 'JUAL'
+			            WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty
+			            WHEN g.tipe_trans IN ('RETUR', 'RETUR TOKO') THEN -l.qty
+			            WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP')
 			             AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
-			            WHEN g.tipe_trans = 'RETUR JUAL'
+			            WHEN g.tipe_trans IN ('RETUR JUAL', 'RETUR MP')
 			             AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+			            WHEN g.tipe_trans = 'KOREKSI PLUS' THEN l.qty
+			            WHEN g.tipe_trans = 'KOREKSI MIN' THEN -l.qty
 			            ELSE 0
 			       END) qty
 			FROM T_TOKO1 g
 			JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 			WHERE g.tgl >= @anchor AND g.tgl < DATEADD(DAY, 1, @asof)
 			  AND EXISTS (SELECT 1 FROM StoreIds s WHERE s.toko_id = g.toko_id)
-			  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+			  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 			GROUP BY l.produk_id
 		),
 		Balance AS (

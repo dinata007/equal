@@ -13,7 +13,7 @@ export const REPORT_SUPPLIER_PATH = '/toko/report/report-supplier';
 export const SALES_YEARS_SQL = `
 		SELECT DISTINCT YEAR(a.tgl) AS y
 		FROM dbo.T_TOKO1 a
-		WHERE a.tipe_trans = 'JUAL' AND a.tgl IS NOT NULL
+		WHERE a.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL' AND a.tgl IS NOT NULL
 		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
 		  AND a.toko_id IN ${EQUAL_TOKO_IDS}
 		ORDER BY y DESC`;
@@ -63,7 +63,7 @@ export async function tokoCustomerPerBulan(
 			SELECT DISTINCT RTRIM(a.site_id) + ':' + RTRIM(ISNULL(a.cust_id, '')) AS customer, MONTH(a.tgl) AS m
 			FROM dbo.T_TOKO1 a
 			WHERE a.tgl >= @from AND a.tgl < @to
-			  AND a.tipe_trans = 'JUAL'
+			  AND a.tipe_trans IN ('JUAL', 'KIRIM MP')
 			  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
 			  AND (@store = '' OR RTRIM(a.toko_id) = @store)
 			  AND a.toko_id IN ${EQUAL_TOKO_IDS}

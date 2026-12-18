@@ -3,12 +3,15 @@
 	/** daftar model terakhir selama aplikasi terbuka: kembali ke menu ini langsung tampil, lalu diperbarui di belakang */
 	let cache: Row[] | null = null;
 	let fotoCache: Record<string, number> = {};
+	/** kode model → kode warna (2 digit) yang dipakai artikelnya */
+	let warnaCache: Map<string, string[]> | null = null;
 </script>
 
 <script lang="ts">
 	/**
-	 * Master produk dari tabel lama (PowerBuilder W_01_M01), hanya baca: daftar model brand EQUALTREV.
-	 * Klik model = detail berisi foto model (lihat FotoPanel.svelte).
+	 * Master produk dari tabel lama (PowerBuilder W_01_M01), hanya baca: daftar model brand EQUALTREV,
+	 * satu baris per kode model + 2 digit kode warna (warna yang dipakai artikelnya; model tanpa artikel = satu baris tanpa warna).
+	 * Klik baris = detail berisi foto model (lihat FotoPanel.svelte).
 	 */
 	import { onMount, type Snippet } from 'svelte';
 	import { RotateCw, TriangleAlert } from '@lucide/svelte';
@@ -35,14 +38,25 @@
 	const brands = $derived(lookups.options('brand'));
 	const hasBrand = $derived(brands.some((b) => b.id === BRAND));
 	// $state.raw: belasan ribu baris tidak perlu dibuat reaktif per kolom (jauh lebih ringan); ubah = ganti array
-	let rows = $state.raw<Row[]>(cache ?? []);
+	let models = $state.raw<Row[]>(cache ?? []);
+	let warna = $state.raw<Map<string, string[]>>(warnaCache ?? new Map());
+	/** baris tabel: model × warna; `id` tetap kode model (foto per model), `key` = kode model + warna */
+	const rows = $derived.by<Row[]>(() => {
+		const out: Row[] = [];
+		for (const m of models) {
+			const ws = warna.get(m.model_id) ?? [];
+			if (!ws.length) out.push({ ...m, key: m.model_id, kode: m.model_id, warna_id: '' });
+			else for (const w of ws) out.push({ ...m, key: m.model_id + w, kode: m.model_id + w, warna_id: w });
+		}
+		return out;
+	});
 	let loading = $state(false);
 	let loadError = $state('');
 	let query = $state('');
 	/** jumlah foto per kode model (kolom Foto) */
 	let fotos = $state.raw<Record<string, number>>(fotoCache);
 
-	const LOOKUPS = ['supplier', 'produk-dept', 'produk-jenis', 'produk-bahan', 'produk-aplikasi'];
+	const LOOKUPS = ['supplier', 'produk-dept', 'produk-jenis', 'produk-bahan', 'produk-aplikasi', 'produk-warna'];
 	let seq = 0;
 	async function load() {
 		const my = ++seq;
@@ -50,11 +64,18 @@
 		loadError = '';
 		// jumlah foto dimuat bersamaan; gagal (mis. folder tidak bisa dibaca) tidak menggagalkan daftar
 		const counts = api<{ counts: Record<string, number> }>('/api/produk-foto').catch(() => null);
+		const pairs = api<{ warna: Record<string, string> }>(`/api/produk-warna?brand_id=${BRAND}`);
 		// lookup kolom dimuat bersamaan dengan daftar (bukan baru saat baris pertama tampil)
 		for (const s of LOOKUPS) void lookups.load(s).catch(() => {});
 		try {
 			const r = await api<{ rows: Row[] }>(`${url}?brand_id=${BRAND}`);
-			if (my === seq) rows = cache = r.rows;
+			const p = await pairs;
+			if (my === seq) {
+				// "AABAWW" → ['AA', 'BA', 'WW']
+				const map = new Map<string, string[]>(Object.entries(p.warna).map(([m, s]) => [m, s.match(/../g) ?? []]));
+				warna = warnaCache = map;
+				models = cache = r.rows;
+			}
 			const c = await counts;
 			if (my === seq && c) fotos = fotoCache = c.counts;
 		} catch (e) {
@@ -72,9 +93,10 @@
 	const harga = (key: string, label: string): Col<Row> => ({ key, label, align: 'right', value: (r) => Number(r[key]) || 0, format: money });
 	// urutan kolom = grid W_01_M01 (PowerBuilder); kolom yang dimuat server: productModel.columns
 	const columns: Col<Row>[] = [
-		{ key: 'model_id', label: 'Kode Model', cell: codeCell },
+		{ key: 'kode', label: 'Kode Model + Warna', value: (r) => r.kode, cell: codeCell },
 		{ key: 'model_id_lama', label: 'Kode Designer' },
 		{ key: 'nama_pendek', label: 'Nama Pendek' },
+		{ key: 'warna_id', label: 'Warna', value: (r) => (r.warna_id ? lookups.name('produk-warna', r.warna_id) || r.warna_id : '') },
 		{ key: 'foto', label: 'Foto', align: 'right', filter: 'number', value: (r) => fotos[r.model_id] ?? 0, cell: fotoCell },
 		{ key: 'supp_id', label: 'Supplier', value: (r) => suppliers.get(`${r.brand_id}|${r.supp_id}`) ?? r.supp_id ?? '' },
 		harga('hgrosir', 'Harga Grosir'),
@@ -110,7 +132,7 @@
 </script>
 
 {#snippet codeCell(r: Row)}
-	<span class="font-mono text-xs font-medium text-stone-500">{r.model_id}</span>
+	<span class="font-mono text-xs font-medium text-stone-500">{r.model_id}<span class="text-stone-900 dark:text-stone-100">{r.warna_id}</span></span>
 {/snippet}
 
 {#snippet fotoCell(r: Row)}
@@ -123,12 +145,12 @@
 		<div class="grid size-10 shrink-0 place-items-center rounded-xl bg-stone-100 font-mono text-xs font-semibold text-stone-500 dark:bg-stone-800">{r.brand_id}{r.gender_id}</div>
 		<div class="min-w-0 flex-1">
 			<p class="truncate text-sm font-medium">{r.nama || r.model_id}</p>
-			<p class="truncate text-xs text-stone-500">{[r.model_id, lookups.name('produk-dept', r.dept_id), r.nama_pendek].filter(Boolean).join(' · ')}</p>
+			<p class="truncate text-xs text-stone-500">{[r.kode, r.warna_id ? lookups.name('produk-warna', r.warna_id) : '', lookups.name('produk-dept', r.dept_id), r.nama_pendek].filter(Boolean).join(' · ')}</p>
 		</div>
 	</div>
 {/snippet}
 
-<PageHeader title={leaf.label} subtitle="{loading ? 'Memuat…' : `${num(rows.length)} model`} · {leaf.trail.slice(0, -1).join(' › ')}" icon={leaf.icon}>
+<PageHeader title={leaf.label} subtitle="{loading ? 'Memuat…' : `${num(models.length)} model · ${num(rows.length)} model + warna`} · {leaf.trail.slice(0, -1).join(' › ')}" icon={leaf.icon}>
 	{#snippet actions()}
 		<button class="btn btn-secondary" onclick={load} disabled={loading} aria-label="Muat ulang" {@attach tooltip('Muat ulang dari database')}>
 			<RotateCw class="size-4 {loading ? 'animate-spin' : ''}" />
@@ -154,7 +176,8 @@
 		{card}
 		selectable={false}
 		onrow={openRow}
-		initialSort={{ key: 'model_id', dir: 1 }}
+		rowKey={(r) => r.key}
+		initialSort={{ key: 'kode', dir: 1 }}
 		freeze={2}
 		searchPlaceholder="Cari kode / nama…"
 		exportName={leaf.label}
@@ -166,7 +189,7 @@
 	bind:open
 	size="sm"
 	title={model ? model.nama || model.model_id : 'Model'}
-	subtitle={model ? [model.model_id, model.nama_pendek, fotoCount == null ? '' : `${fotoCount} foto`].filter(Boolean).join(' · ') : ''}
+	subtitle={model ? [model.kode ?? model.model_id, model.warna_id ? lookups.name('produk-warna', model.warna_id) : '', model.nama_pendek, fotoCount == null ? '' : `${fotoCount} foto`].filter(Boolean).join(' · ') : ''}
 >
 	{#if model}
 		{#key model.id}

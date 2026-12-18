@@ -3,7 +3,7 @@
 	 * Report Customer: komposisi penjualan setahun per kota customer (grafik bulat, 20 kota terbesar + "Lainnya")
 	 * dan tabel semua kota. Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
 	 * Klik kota (baris tabel / potongan grafik) → tabel di samping grafik berganti jadi rincian kota itu, dengan tab
-	 * Kategori (awal) / Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer).
+	 * Kategori (awal) / Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer) / Customer.
 	 * Data pivot yang sama dengan Analisa Penjualan per Customer (toko-report-penjualan.ts); kota dari master customer.
 	 */
 	import { money, num, short } from '#lib/util/format.ts';
@@ -99,14 +99,16 @@
 		{ key: 'dnp', label: 'Nama Pendek Dept', idx: 7, withKat: true },
 		{ key: 'bahan', label: 'Bahan', idx: 4, withKat: false },
 		{ key: 'warna', label: 'Warna', idx: 5, withKat: false },
-		{ key: 'size', label: 'Size', idx: 6, withKat: false }
+		{ key: 'size', label: 'Size', idx: 6, withKat: false },
+		// idx −1 = per customer (nama customer kota itu), bukan atribut design
+		{ key: 'cust', label: 'Customer', idx: -1, withKat: false }
 	] as const;
 	type DetailTab = (typeof DETAIL_TABS)[number];
 	/** tab awal = Kategori; tab lain dipilih pengguna */
 	let detailTabKey = $state<DetailTab['key']>('kat');
 	const detailTab = $derived<DetailTab>(DETAIL_TABS.find((t) => t.key === detailTabKey) ?? DETAIL_TABS[0]);
 	/** data dimuat sebelum server mengirim atribut tab ini (mis. nama pendek dept) → minta muat ulang, jangan tampilkan "-" semua */
-	const tabMissing = $derived(!!data && data.designs.length > 0 && !data.designs.some((d) => d && d.length > detailTab.idx));
+	const tabMissing = $derived(detailTab.idx >= 0 && !!data && data.designs.length > 0 && !data.designs.some((d) => d && d.length > detailTab.idx));
 	type DeptRow = { id: string; kat: string; dept: string; amt: number; qty: number; cust: number; share: number };
 	const deptRows = $derived.by<DeptRow[]>(() => {
 		if (!data || !detailOpen) return [];
@@ -117,8 +119,9 @@
 			if ((kotas[ci] ?? 'Tanpa kota') !== detailKota) continue;
 			const design = data.designs[data.facts[i]];
 			const kat = detailTab.withKat ? (design?.[0] ?? '-') : '';
-			// dept = nilai atribut tab terpilih (department / nama pendek / bahan / warna / size)
-			const dept = design?.[detailTab.idx] ?? '-';
+			// dept = nilai atribut tab terpilih (department / nama pendek / bahan / warna / size), atau nama customer di tab Customer
+			const idx: number = detailTab.idx;
+			const dept = idx < 0 ? (data.customers[ci] ?? '-') : ((design as string[] | undefined)?.[idx] ?? '-');
 			const key = `${kat}\x1f${dept}`;
 			let r = m.get(key);
 			if (!r) m.set(key, (r = { kat, dept, amt: 0, qty: 0, cust: new Set() }));
@@ -145,7 +148,8 @@
 	const deptColumns = $derived<Col<DeptRow>[]>([
 		...(detailTab.withKat ? ([{ key: 'kat', label: 'Kategori', value: (r) => r.kat, filter: 'select', class: 'text-stone-500 dark:text-stone-400' }] satisfies Col<DeptRow>[]) : []),
 		{ key: 'dept', label: detailTab.label, value: (r) => r.dept, class: 'font-medium' },
-		{ key: 'cust', label: 'Customer', align: 'right', value: (r) => r.cust, format: num },
+		// tab Customer: barisnya sudah per customer → kolom jumlah customer tidak perlu
+		...(detailTab.idx < 0 ? [] : ([{ key: 'cust', label: 'Customer', align: 'right', value: (r) => r.cust, format: num }] satisfies Col<DeptRow>[])),
 		{ key: 'qty', label: 'Qty', align: 'right', value: (r) => r.qty, format: num, sum: true },
 		{ key: 'amt', label: 'Penjualan', align: 'right', value: (r) => r.amt, format: money, sum: true },
 		{ key: 'share', label: `Porsi ${MEASURES.find((x) => x.key === measure)?.label}`, align: 'right', value: (r) => r.share, format: pct, filter: false }
@@ -266,5 +270,5 @@
 
 <p class="no-print mt-2 text-xs text-stone-400">
 	Porsi penjualan setahun per kota customer (nota JUAL, tanpa nota batal); Rp = qty × harga − diskon per baris, Customer = jumlah customer berbeda yang membeli. Grafik menampilkan {TOP} kota terbesar, sisanya digabung
-	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna atau size lewat tab; Customer di rincian = jumlah customer kota itu yang membeli baris tersebut. Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
+	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna, size atau customer lewat tab; Customer di rincian = jumlah customer kota itu yang membeli baris tersebut. Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
 </p>

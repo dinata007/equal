@@ -325,21 +325,25 @@
 		else out.catatan.push('Data perbandingan menjelang Idul Fitri belum termuat (atau tanggal hari raya belum diisi), analisa Lebaran belum ikut.');
 	}
 
-	/** LEBARAN_MONTHS bulan (LEBARAN_DAYS hari) menjelang Idul Fitri tahun ini vs tahun lalu; bulan = 30 hari dihitung mundur dari hari raya */
+	/** periode menjelang Idul Fitri tahun ini vs tahun lalu (dipilih di kartu, default LEBARAN_DAYS hari); bulan = 30 hari dihitung mundur dari akhir periode */
 	function idulFitri(out: Out, lb: LebaranReport) {
 		const y = lb.year;
-		const PER = LEBARAN_DAYS / LEBARAN_MONTH;
-		const done = (d: number) => addDays(lb.lebaran, -d) <= lb.asOf;
-		const bulan = (d: number) => PER - 1 - Math.floor((d - 1) / LEBARAN_MONTH); // 0 = bulan terjauh (Bulan -4) … PER − 1 = Bulan -1
+		const span = Math.max(lb.days, lb.prevDays);
+		const PER = Math.max(1, Math.ceil(span / LEBARAN_MONTH));
+		const done = (d: number) => d <= lb.days && addDays(lb.lebaran, -d) <= lb.asOf;
+		const bulan = (d: number) => PER - 1 - Math.floor((d - 1) / LEBARAN_MONTH); // 0 = bulan terjauh … PER − 1 = Bulan -1
 		const label = (i: number) => `Bulan -${PER - i}`;
-		const range = (i: number) => `H-${LEBARAN_DAYS - LEBARAN_MONTH * i} s.d. H-${LEBARAN_DAYS - LEBARAN_MONTH * (i + 1) + 1}`;
+		const range = (i: number) => {
+			const lo = LEBARAN_MONTH * (PER - 1 - i) + 1;
+			return `H-${Math.min(span, lo + LEBARAN_MONTH - 1)} s.d. H-${lo}`;
+		};
 		const cur = { amt: Array(PER).fill(0), qty: Array(PER).fill(0) };
 		const prev = { amt: Array(PER).fill(0), qty: Array(PER).fill(0) }; // hari yang sama dengan tahun ini
 		const prevFull = Array(PER).fill(0);
 		const katCur = new Map<string, number>();
 		const katPrev = new Map<string, number>();
 		let days = 0;
-		for (let d = 1; d <= LEBARAN_DAYS; d++) if (done(d)) days++;
+		for (let d = 1; d <= lb.days; d++) if (done(d)) days++;
 		for (const [yi, d, k, qty, amt] of lb.rows) {
 			const i = bulan(d);
 			if (yi === 1) prevFull[i] += amt;
@@ -350,18 +354,18 @@
 			const km = yi === 0 ? katCur : katPrev;
 			km.set(k, (km.get(k) ?? 0) + amt);
 		}
-		const when = `${fdate(addDays(lb.lebaran, -LEBARAN_DAYS))} – ${fdate(addDays(lb.lebaran, -1))}`;
+		const when = `${fdate(lb.from)} – ${fdate(lb.to)}`;
 		if (!days) {
-			out.catatan.push(`Periode ${LEBARAN_MONTHS} bulan menjelang Idul Fitri ${y} (${when}) belum dimulai, perbandingan Lebaran belum bisa dihitung.`);
+			out.catatan.push(`Periode menjelang Idul Fitri ${y} (${when}) belum dimulai, perbandingan Lebaran belum bisa dihitung.`);
 			return;
 		}
 		const cA = sum(cur.amt), pA = sum(prev.amt);
 		const ch = change(cA, pA);
-		const partial = days < LEBARAN_DAYS;
+		const partial = days < lb.days;
 		if (ch != null)
 			out.analisa.push({
 				lead: `Menjelang Idul Fitri ${ch >= 0 ? 'naik' : 'turun'} ${p1(Math.abs(ch))} vs ${y - 1}`,
-				text: `— ${LEBARAN_MONTHS} bulan sebelum hari raya${partial ? ` (${num(days)} hari pertama)` : ''}: ${rp(cA)} (${num(sum(cur.qty))} pcs) vs ${rp(pA)} (${num(sum(prev.qty))} pcs).`
+				text: `— periode ${when}${partial ? ` (${num(days)} hari pertama)` : ''}: ${rp(cA)} (${num(sum(cur.qty))} pcs) vs ${rp(pA)} (${num(sum(prev.qty))} pcs).`
 			});
 		else if (cA) out.analisa.push({ lead: `Penjualan menjelang Idul Fitri ${rp(cA)}`, text: `— tidak ada penjualan pada periode yang sama tahun ${y - 1}.` });
 
@@ -371,7 +375,7 @@
 			const pc = peak(cur.amt), pp = peak(prevFull);
 			out.analisa.push({
 				lead: `Puncak menjelang Lebaran di ${label(pc)}`,
-				text: `(${range(pc)}) = ${p1(pct(cur.amt[pc], cA))} dari ${LEBARAN_MONTHS} bulan${sum(prevFull) ? `; tahun ${y - 1} puncaknya ${pc === pp ? 'sama' : `di ${label(pp)}`}` : ''}.`
+				text: `(${range(pc)}) = ${p1(pct(cur.amt[pc], cA))} dari seluruh periode${sum(prevFull) ? `; tahun ${y - 1} puncaknya ${pc === pp ? 'sama' : `di ${label(pp)}`}` : ''}.`
 			});
 		}
 
@@ -405,7 +409,7 @@
 			out.analisa.push({ lead: `Persiapan Idul Fitri ${y + 1}`, text: `— diperkirakan ${fdate(next)}; periode ${LEBARAN_MONTHS} bulan menjelang hari raya mulai ${fdate(addDays(next, -LEBARAN_DAYS))}.` });
 
 		out.catatan.push(
-			`Perbandingan Idul Fitri memakai hari raya ${fdate(lb.lebaran)} & ${fdate(lb.prevLebaran)}: ${LEBARAN_DAYS} hari sebelumnya dibagi ${LEBARAN_MONTHS} × ${LEBARAN_MONTH} hari dihitung mundur dari hari raya${partial ? `; tahun ${y} baru ${num(days)} hari, dibanding hari yang sama tahun lalu` : ''}. Tanggal bisa diubah di kartu Perbandingan Menjelang Idul Fitri.`
+			`Perbandingan Idul Fitri memakai periode ${when} (${num(lb.days)} hari) vs ${fdate(lb.prevFrom)} – ${fdate(lb.prevTo)} (${num(lb.prevDays)} hari), dibagi per ${LEBARAN_MONTH} hari dihitung mundur dari tanggal akhir periode${partial ? `; tahun ${y} baru ${num(days)} hari, dibanding hari yang sama tahun lalu` : ''}. Periode bisa diubah di kartu Perbandingan Menjelang Idul Fitri.`
 		);
 	}
 
