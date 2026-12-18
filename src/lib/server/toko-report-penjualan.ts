@@ -85,7 +85,7 @@ export async function tokoPivotPenjualan(
 		SET NOCOUNT ON;
 		SELECT a.site_id, a.bukti, a.tgl, a.cust_id INTO #n FROM dbo.T_TOKO1 a
 		WHERE a.tgl >= @pfrom AND a.tgl < @to
-		  AND a.tipe_trans = 'JUAL'
+		  AND a.tipe_trans IN ('JUAL', 'KIRIM MP')
 		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
 		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
 		  AND a.toko_id IN ${EQUAL_TOKO_IDS};
@@ -127,7 +127,7 @@ export async function tokoPivotPenjualan(
 		SELECT a.site_id, ISNULL(a.cust_id, '') AS cust_id, MIN(a.tgl) AS first_buy INTO #f
 		FROM dbo.T_TOKO1 a
 		WHERE a.tgl < @to
-		  AND a.tipe_trans = 'JUAL'
+		  AND a.tipe_trans IN ('JUAL', 'KIRIM MP')
 		  AND UPPER(ISNULL(a.tipe_bayar, '')) <> 'BATAL'
 		  AND (@store = '' OR RTRIM(a.toko_id) = @store)
 		  AND a.toko_id IN ${EQUAL_TOKO_IDS}

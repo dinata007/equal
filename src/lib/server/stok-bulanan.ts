@@ -1,6 +1,6 @@
 /**
  * Barang masuk, jual & stok toko per hari dalam satu bulan, per kategori (Dashboard). Hanya baca, rumus sama dengan posisi stok
- * Dashboard (stok.ts): stok akhir hari = saldo S_AWAL_TOKO awal bulan + TERIMA − RETUR − JUAL + RETUR JUAL s.d. hari itu.
+ * Dashboard (stok.ts): stok akhir hari = saldo S_AWAL_TOKO awal bulan + TERIMA − RETUR − JUAL + RETUR JUAL ± KOREKSI s.d. hari itu.
  * Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar TRANSFER / UTANG (HUTANG); Booking = nota JUAL lainnya (kosong / BOOKING / CASH),
  * tanpa nota batal. Stok tetap dikurangi semua nota JUAL (termasuk booking). Nilai = qty × M_PRODUK.hjual (= harga beli di Equal).
  * Toko EQUALTREV, produk dalam cakupan brand pengguna. Bulan berjalan: s.d. hari ini. Stok kumulatif dihitung di halaman.
@@ -55,14 +55,16 @@ async function run(y: number, m: number, scope: string[] | null): Promise<StokBu
 
 		-- mutasi per hari per artikel
 		SELECT DAY(g.tgl) d, l.produk_id,
-		       SUM(CASE WHEN g.tipe_trans = 'TERIMA' THEN l.qty ELSE 0 END) masuk,
-		       SUM(CASE WHEN g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) jual,
-		       SUM(CASE WHEN g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) NOT IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) booking,
+		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty ELSE 0 END) masuk,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) jual,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) NOT IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) booking,
 		       SUM(CASE
-		            WHEN g.tipe_trans = 'TERIMA' THEN l.qty
-		            WHEN g.tipe_trans = 'RETUR' THEN -l.qty
-		            WHEN g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
-		            WHEN g.tipe_trans = 'RETUR JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+		            WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty
+		            WHEN g.tipe_trans IN ('RETUR', 'RETUR TOKO') THEN -l.qty
+		            WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
+		            WHEN g.tipe_trans IN ('RETUR JUAL', 'RETUR MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+		            WHEN g.tipe_trans = 'KOREKSI PLUS' THEN l.qty
+		            WHEN g.tipe_trans = 'KOREKSI MIN' THEN -l.qty
 		            ELSE 0
 		       END) net
 		INTO #mv
@@ -70,7 +72,7 @@ async function run(y: number, m: number, scope: string[] | null): Promise<StokBu
 		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		WHERE g.tgl >= @from AND g.tgl < @to
 		  AND g.toko_id IN ${EQUAL_TOKO_IDS}
-		  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+		  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		GROUP BY DAY(g.tgl), l.produk_id;
 
 		-- per kategori & hari; d = 0: saldo awal bulan

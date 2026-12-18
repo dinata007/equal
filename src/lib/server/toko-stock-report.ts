@@ -55,12 +55,14 @@ function storeValue(store: unknown) {
 }
 
 const MOVEMENT_QTY = `CASE
-	WHEN g.tipe_trans = 'TERIMA' THEN l.qty
-	WHEN g.tipe_trans = 'RETUR' THEN -l.qty
-	WHEN g.tipe_trans = 'JUAL'
+	WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty
+	WHEN g.tipe_trans IN ('RETUR', 'RETUR TOKO') THEN -l.qty
+	WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP')
 	 AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN -l.qty
-	WHEN g.tipe_trans = 'RETUR JUAL'
+	WHEN g.tipe_trans IN ('RETUR JUAL', 'RETUR MP')
 	 AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL' THEN l.qty
+	WHEN g.tipe_trans = 'KOREKSI PLUS' THEN l.qty
+	WHEN g.tipe_trans = 'KOREKSI MIN' THEN -l.qty
 	ELSE 0
 END`;
 
@@ -98,7 +100,7 @@ export async function tokoStockMutation(user: SessionUser, from: unknown, to: un
 			FROM T_TOKO1 g
 			JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 			WHERE g.tgl >= @anchor AND g.tgl < @end
-			  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+			  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 			  AND EXISTS (SELECT 1 FROM StoreIds s WHERE s.toko_id = g.toko_id)
 			GROUP BY l.produk_id
 		),
@@ -206,7 +208,7 @@ export async function tokoStockCard(user: SessionUser, item: unknown, from: unkn
 		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		WHERE l.produk_id = @item
 		  AND g.tgl >= @anchor AND g.tgl < @end
-		  AND g.tipe_trans IN ('TERIMA', 'RETUR', 'JUAL', 'RETUR JUAL')
+		  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		  AND EXISTS (SELECT 1 FROM StoreOpening s WHERE s.toko_id = g.toko_id)
 		GROUP BY CONVERT(char(10), g.tgl, 23), g.toko_id, g.site_id, g.bukti, g.tipe_trans
 		HAVING SUM(${MOVEMENT_QTY}) <> 0
@@ -270,17 +272,17 @@ export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<
 	const result = await req.query(`
 		SET NOCOUNT ON;
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, MONTH(g.tgl) m,
-		       SUM(CASE WHEN g.tipe_trans = 'TERIMA' THEN l.qty ELSE 0 END) terima_q,
-		       SUM(CASE WHEN g.tipe_trans = 'TERIMA' THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) terima_n,
-		       SUM(CASE WHEN g.tipe_trans = 'JUAL' THEN l.qty ELSE 0 END) jual_q,
-		       SUM(CASE WHEN g.tipe_trans = 'JUAL' THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) jual_n
+		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty ELSE 0 END) terima_q,
+		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) terima_n,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') THEN l.qty ELSE 0 END) jual_q,
+		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) jual_n
 		FROM T_TOKO1 g
 		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
 		JOIN M_PRODUK p ON p.produk_id = l.produk_id
 		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
 		WHERE g.tgl >= @from AND g.tgl < @to
 		  AND g.toko_id = @store
-		  AND (g.tipe_trans = 'TERIMA' OR (g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'))
+		  AND (g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') OR (g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'))
 		  AND ${brand}
 		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), MONTH(g.tgl)
 		HAVING SUM(l.qty) <> 0;`);
@@ -329,7 +331,7 @@ export async function tokoJualTigaTahun(user: SessionUser, year: unknown): Promi
 		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
 		WHERE g.tgl >= @from AND g.tgl < @to
 		  AND g.toko_id = @store
-		  AND g.tipe_trans = 'JUAL' AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
+		  AND g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		  AND ${brand}
 		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), DATEDIFF(DAY, @from, g.tgl)
 		HAVING SUM(l.qty) <> 0;`);
