@@ -73,8 +73,8 @@
 	});
 	const series = $derived<LineSeries[]>([
 		{ key: 'masuk', label: 'Barang masuk', color: 'var(--viz-1)', values: days.map((d) => (isQty ? d[1] : d[2])) },
-		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-2)', values: days.map((d) => (isQty ? d[3] : d[4])) },
-		{ key: 'booking', label: 'Booking', color: 'var(--viz-4)', values: days.map((d) => (isQty ? d[7] : d[8])) },
+		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-ink)', values: days.map((d) => (isQty ? d[3] : d[4])) },
+		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)', values: days.map((d) => (isQty ? d[7] : d[8])) },
 		{ key: 'stok', label: 'Stok akhir hari', color: 'var(--viz-3)', values: days.map((d) => (isQty ? d[5] : d[6])) }
 	]);
 	const totalMasuk = $derived(days.reduce((t, d) => t + (isQty ? d[1] : d[2]), 0));
