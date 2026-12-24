@@ -6,6 +6,7 @@
 	import '#lib/state/pwa.svelte.ts';
 	import Toaster from '#lib/components/ui/Toaster.svelte';
 	import ConfirmDialog from '#lib/components/ui/ConfirmDialog.svelte';
+	import UpdatePrompt from '#lib/components/ui/UpdatePrompt.svelte';
 	import { installBackClose } from '#lib/dom/backClose.svelte.ts';
 	import type { LayoutProps } from './$types';
 
@@ -28,3 +29,4 @@
 {@render children()}
 <Toaster />
 <ConfirmDialog />
+<UpdatePrompt />
