@@ -34,6 +34,8 @@ self.addEventListener('fetch', (event) => {
 	if (url.origin !== location.origin) return;
 	// data dari server (database) selalu langsung ke jaringan, tidak di-cache
 	if (url.pathname.startsWith('/api/')) return;
+	// file versi aplikasi (cek "versi baru tersedia") jangan pernah dari cache, kalau tidak update tidak pernah terdeteksi
+	if (url.pathname.endsWith('/version.json')) return;
 
 	// navigasi halaman: network-first, fallback ke shell (offline)
 	if (req.mode === 'navigate') {

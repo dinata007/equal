@@ -16,7 +16,9 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			// adapter-node: siap di-deploy ke server Windows/Linux berdampingan dengan MSSQL
-			adapter: adapter()
+			adapter: adapter(),
+			// cek versi baru tiap 5 menit (selain saat aplikasi dibuka lagi / kembali aktif) → muncul "Versi baru tersedia" (UpdatePrompt)
+			version: { pollInterval: 5 * 60_000 }
 		})
 	],
 	resolve: {
