@@ -252,17 +252,21 @@ export interface TokoTerimaJual {
 	/** nama kategori, urut penerimaan + jual terbesar */
 	cats: string[];
 	/**
-	 * deret datar [indeks kategori, bulan 1–12, terima qty, terima Rp, jual qty, jual Rp, booking qty, booking Rp, …] (8 angka per baris);
+	 * deret datar [indeks kategori, bulan 1–12, terima qty, terima Rp, jual qty, jual Rp, booking qty, booking Rp, stok akhir qty, stok akhir Rp, …] (10 angka per baris);
 	 * jual = nota JUAL jenis bayar TRANSFER / UTANG (HUTANG), booking = nota JUAL lainnya (kosong / BOOKING / CASH); Rp = qty × harga beli
 	 */
 	rows: number[];
 	/** jumlah angka per baris `rows` */
 	stride: number;
+	/** bulan pertama yang punya saldo awal (S_AWAL_TOKO); stok bulan sebelumnya tidak diketahui. 13 = tidak ada sama sekali */
+	stokFrom: number;
 }
 
 /**
  * Penerimaan (nota TERIMA) vs penjualan (nota JUAL tanpa batal) per kategori per bulan dalam setahun, toko EQUALTREV Parahyangan
- * (sama dengan Mutasi Stok). Nilai Rp keduanya = qty × harga beli (M_PRODUK.hjual) supaya bisa dibandingkan.
+ * (sama dengan Mutasi Stok). Nilai Rp semuanya = qty × harga beli (M_PRODUK.hjual) supaya bisa dibandingkan.
+ * Stok akhir bulan = saldo awal bulan (S_AWAL_TOKO) + semua mutasi bulan itu, sama dengan kolom Akhir di Mutasi Stok; bulan berjalan
+ * s.d. hari ini. Bulan tanpa saldo awal melanjutkan stok akhir bulan sebelumnya.
  */
 export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<TokoTerimaJual> {
 	const y = Number(year);
@@ -272,11 +276,14 @@ export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<
 	const req = await request();
 	req.input('from', sql.Date, `${y}-01-01`);
 	req.input('to', sql.Date, `${y + 1}-01-01`);
+	req.input('besok', sql.Date, new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + 1)).toISOString().slice(0, 10));
 	req.input('store', sql.VarChar(5), TOKO_PARAHYANGAN);
 	const brand = brandWhere(req, 'p.brand_id', false, p.scope);
 	const result = await req.query(`
 		SET NOCOUNT ON;
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, MONTH(g.tgl) m,
+		       SUM(CASE WHEN g.tgl < @besok THEN ${MOVEMENT_QTY} ELSE 0 END) net_q,
+		       SUM(CASE WHEN g.tgl < @besok THEN (${MOVEMENT_QTY}) * ISNULL(p.hjual, 0) ELSE 0 END) net_n,
 		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty ELSE 0 END) terima_q,
 		       SUM(CASE WHEN g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') THEN l.qty * ISNULL(p.hjual, 0) ELSE 0 END) terima_n,
 		       SUM(CASE WHEN g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(LTRIM(RTRIM(ISNULL(g.tipe_bayar, '')))) IN ('TRANSFER', 'UTANG', 'HUTANG') THEN l.qty ELSE 0 END) jual_q,
@@ -289,19 +296,53 @@ export async function tokoTerimaJual(user: SessionUser, year: unknown): Promise<
 		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
 		WHERE g.tgl >= @from AND g.tgl < @to
 		  AND g.toko_id = @store
-		  AND (g.tipe_trans IN ('TERIMA', 'TERIMA TOKO') OR (g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'))
+		  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN')
+		  AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		  AND ${brand}
-		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), MONTH(g.tgl)
-		HAVING SUM(l.qty) <> 0;`);
-	const recs = result.recordset as Record<string, any>[];
+		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), MONTH(g.tgl);
+
+		-- saldo awal tiap bulan
+		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, MONTH(a.periode) m,
+		       SUM(a.qty) q, SUM(a.qty * ISNULL(p.hjual, 0)) n
+		FROM S_AWAL_TOKO a
+		JOIN M_PRODUK p ON p.produk_id = a.produk_id
+		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
+		WHERE a.periode >= @from AND a.periode < @to AND DAY(a.periode) = 1
+		  AND a.toko_id = @store
+		  AND ${brand}
+		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), MONTH(a.periode);`);
+	const [recs, awal] = result.recordsets as unknown as Record<string, any>[][];
+	const months = y === now.getFullYear() ? now.getMonth() + 1 : 12;
 	const weight = new Map<string, number>();
 	for (const r of recs) weight.set(String(r.kat), (weight.get(String(r.kat)) ?? 0) + Math.abs(+r.terima_q || 0) + Math.abs(+r.jual_q || 0) + Math.abs(+r.booking_q || 0));
+	for (const r of awal) if (!weight.has(String(r.kat))) weight.set(String(r.kat), 0);
 	const cats = [...weight.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
 	const index = new Map(cats.map((k, i) => [k, i]));
+	const mutasi = new Map(recs.map((r) => [`${index.get(String(r.kat))}|${Number(r.m)}`, r]));
+	const saldo = new Map(awal.map((r) => [`${index.get(String(r.kat))}|${Number(r.m)}`, r]));
+	const adaSaldo = new Set(awal.map((r) => Number(r.m)));
+	const stokFrom = Math.min(13, ...adaSaldo);
 	const rows: number[] = [];
-	for (const r of recs)
-		rows.push(index.get(String(r.kat))!, Number(r.m), +r.terima_q || 0, Math.round(+r.terima_n || 0), +r.jual_q || 0, Math.round(+r.jual_n || 0), +r.booking_q || 0, Math.round(+r.booking_n || 0));
-	return { year: y, months: y === now.getFullYear() ? now.getMonth() + 1 : 12, cats, rows, stride: 8 };
+	for (let c = 0; c < cats.length; c++) {
+		let sq = 0;
+		let sn = 0;
+		for (let m = 1; m <= 12; m++) {
+			const r = mutasi.get(`${c}|${m}`);
+			if (adaSaldo.has(m)) {
+				const s = saldo.get(`${c}|${m}`);
+				sq = +s?.q || 0;
+				sn = +s?.n || 0;
+			}
+			if (m >= stokFrom) {
+				sq += +r?.net_q || 0;
+				sn += +r?.net_n || 0;
+			}
+			const stok = m <= months;
+			const v = [+r?.terima_q || 0, Math.round(+r?.terima_n || 0), +r?.jual_q || 0, Math.round(+r?.jual_n || 0), +r?.booking_q || 0, Math.round(+r?.booking_n || 0), stok ? sq : 0, stok ? Math.round(sn) : 0];
+			if (v.some((x) => x !== 0)) rows.push(c, m, ...v);
+		}
+	}
+	return { year: y, months, cats, rows, stride: 10, stokFrom };
 }
 
 export interface TokoJualTigaTahun {
