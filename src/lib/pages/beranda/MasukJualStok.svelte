@@ -1,9 +1,9 @@
 <script lang="ts">
 	/**
 	 * Kartu Dashboard: barang masuk, jual & stok akhir hari toko dalam satu bulan (tab kategori, lalu tab bulan Jan–Des tahun periode terpilih),
-	 * grafik garis satu sumbu, semua tanggal tampil. Data /api/stok-bulanan (stok-bulanan.ts); rumus stok sama dengan kartu Stok Toko.
+	 * grafik satu sumbu (garis / batang), semua tanggal tampil. Data /api/stok-bulanan (stok-bulanan.ts); rumus stok sama dengan kartu Stok Toko.
 	 */
-	import MultiLine, { type LineSeries } from '#lib/components/chart/MultiLine.svelte';
+	import MultiLine, { type ChartKind, type LineSeries } from '#lib/components/chart/MultiLine.svelte';
 	import type { StokBulananData } from '#lib/server/stok-bulanan.ts';
 	import { ApiError, api } from '#lib/util/api.ts';
 	import { num, short } from '#lib/util/format.ts';
@@ -73,11 +73,17 @@
 	});
 	/** tampilkan garis stok? "Tanpa stok" → skala grafik mengikuti masuk / jual / booking saja (garis kecil lebih terbaca) */
 	let withStok = $state(true);
+	/** bentuk grafik; di tampilan batang stok tetap garis (posisi, bukan arus harian) */
+	let kind = $state<ChartKind>('line');
+	const KINDS: { value: ChartKind; label: string }[] = [
+		{ value: 'line', label: 'Garis' },
+		{ value: 'bar', label: 'Batang' }
+	];
 	const series = $derived<LineSeries[]>([
 		{ key: 'masuk', label: 'Barang masuk', color: 'var(--viz-1)', values: days.map((d) => (isQty ? d[1] : d[2])) },
 		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-ink)', values: days.map((d) => (isQty ? d[3] : d[4])) },
 		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)', values: days.map((d) => (isQty ? d[7] : d[8])) },
-		...(withStok ? [{ key: 'stok', label: 'Stok akhir hari', color: 'var(--viz-3)', values: days.map((d) => (isQty ? d[5] : d[6])) }] : [])
+		...(withStok ? [{ key: 'stok', label: 'Stok akhir hari', color: 'var(--viz-3)', line: true, values: days.map((d) => (isQty ? d[5] : d[6])) }] : [])
 	]);
 	const totalMasuk = $derived(days.reduce((t, d) => t + (isQty ? d[1] : d[2]), 0));
 	const totalJual = $derived(days.reduce((t, d) => t + (isQty ? d[3] : d[4]), 0));
@@ -93,13 +99,18 @@
 			<h2 class="font-medium">Barang Masuk, Jual & Stok · {kat ? `${kat} · ` : ''}{MONTHS[month - 1]} {year}</h2>
 			<div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
 				{#each series as s (s.key)}
-					<span class="inline-flex items-center gap-1.5"><span class="h-0.5 w-4 rounded-full" style="background:{s.color}"></span>{s.label}</span>
+					<span class="inline-flex items-center gap-1.5"><span class="{kind === 'bar' && !s.line ? 'size-2.5 rounded-sm' : 'h-0.5 w-4 rounded-full'}" style="background:{s.color}"></span>{s.label}</span>
 				{/each}
 				{#if loading && cur}<span class="text-stone-400">· memperbarui…</span>{/if}
 			</div>
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
-			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Garis stok di grafik">
+			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Bentuk grafik">
+				{#each KINDS as k (k.value)}
+					<button type="button" class={segCls(kind === k.value)} aria-pressed={kind === k.value} onclick={() => (kind = k.value)}>{k.label}</button>
+				{/each}
+			</div>
+			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Stok di grafik">
 				<button type="button" class={segCls(withStok)} aria-pressed={withStok} onclick={() => (withStok = true)}>Stok</button>
 				<button type="button" class={segCls(!withStok)} aria-pressed={!withStok} onclick={() => (withStok = false)}>Tanpa stok</button>
 			</div>
@@ -147,6 +158,7 @@
 	{:else}
 		<MultiLine
 			{series}
+			{kind}
 			labels={days.map((d) => String(d[0]))}
 			titles={days.map((d) => `${dow(d[0])}, ${d[0]} ${MONTHS[month - 1]} ${year}`)}
 			{fmt}

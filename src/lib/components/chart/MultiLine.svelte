@@ -4,13 +4,17 @@
 		label: string;
 		color: string;
 		values: number[];
+		/** tetap garis di tampilan batang (mis. stok = posisi, bukan arus) */
+		line?: boolean;
 	}
+	export type ChartKind = 'line' | 'bar';
 </script>
 
 <script lang="ts">
 	/**
 	 * Beberapa garis pada satu sumbu Y (mis. penjualan harian per toko). Crosshair mengunci ke titik X terdekat,
 	 * tooltip memuat semua seri di X itu (urut nilai) + totalnya; panah kiri/kanan untuk keyboard.
+	 * `kind`: garis atau batang berkelompok per titik X.
 	 * Legenda di luar komponen (pemanggil yang mengatur seri mana yang tampil).
 	 */
 	import { compact } from '#lib/util/format.ts';
@@ -23,7 +27,8 @@
 		height = 280,
 		ariaLabel,
 		allLabels = false,
-		showTotal = true
+		showTotal = true,
+		kind = 'line'
 	}: {
 		series: LineSeries[];
 		/** label sumbu X per titik */
@@ -37,6 +42,7 @@
 		allLabels?: boolean;
 		/** baris Total di tooltip (matikan bila seri tidak bisa dijumlah) */
 		showTotal?: boolean;
+		kind?: ChartKind;
 	} = $props();
 
 	/** lebar area terlihat; dengan allLabels grafik bisa lebih lebar (digeser) */
@@ -49,14 +55,19 @@
 	const w = $derived(allLabels ? Math.max(vw, pad.l + pad.r + Math.max(1, n - 1) * MIN_STEP) : vw);
 	const iw = $derived(Math.max(10, w - pad.l - pad.r));
 	const ih = $derived(height - pad.t - pad.b);
-	const max = $derived(Math.max(1, ...series.flatMap((s) => s.values)));
-	const top = $derived.by(() => {
-		const raw = max / 4;
-		const p = Math.pow(10, Math.floor(Math.log10(raw)));
-		return ([1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? p * 10) * 4;
+	const max = $derived(Math.max(4, ...series.flatMap((s) => s.values)));
+	/** puncak sumbu = angka depan dibulatkan ke atas (20rb lebih → 30rb, 2 M lebih → 3 M); jarak garis mengikuti angka depannya */
+	const axis = $derived.by(() => {
+		const p = Math.pow(10, Math.floor(Math.log10(max)));
+		const lead = Math.ceil(max / p);
+		const step = [0.2, 0.5, 0.5, 1, 1, 1, 1, 2, 3, 2][lead - 1];
+		return { top: lead * p, ticks: Array.from({ length: Math.round(lead / step) + 1 }, (_, i) => i * step * p) };
 	});
-	const ticks = $derived([0, 1, 2, 3, 4].map((i) => (top / 4) * i));
-	const x = (i: number) => pad.l + (n < 2 ? iw / 2 : (i / (n - 1)) * iw);
+	const top = $derived(axis.top);
+	const ticks = $derived(axis.ticks);
+	const isBar = $derived(kind === 'bar');
+	/** batang: titik X di tengah slot; garis: dari tepi ke tepi */
+	const x = (i: number) => pad.l + (isBar ? ((i + 0.5) / Math.max(1, n)) * iw : n < 2 ? iw / 2 : (i / (n - 1)) * iw);
 	const y = (v: number) => pad.t + ih - (Math.max(0, v) / top) * ih;
 	const labelEvery = $derived(Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 44)))));
 
@@ -74,12 +85,16 @@
 		}
 		return s;
 	}
-	const paths = $derived(series.map((s) => ({ s, d: smooth(s.values) })));
+	const bars = $derived(isBar ? series.filter((s) => !s.line) : []);
+	const paths = $derived(series.filter((s) => !isBar || s.line).map((s) => ({ s, d: smooth(s.values) })));
+	const slot = $derived(iw / Math.max(1, n));
+	/** lebar satu batang (termasuk celah 1px) */
+	const bw = $derived(Math.min(14, (slot * 0.8) / Math.max(1, bars.length)));
 
 	function pick(e: PointerEvent) {
 		const r = (e.currentTarget as SVGElement).getBoundingClientRect();
 		const rel = (e.clientX - r.left - pad.l) / iw;
-		hover = Math.min(n - 1, Math.max(0, Math.round(rel * (n - 1))));
+		hover = Math.min(n - 1, Math.max(0, isBar ? Math.floor(rel * n) : Math.round(rel * (n - 1))));
 	}
 	function onkey(e: KeyboardEvent) {
 		if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -113,18 +128,29 @@
 		{/each}
 		{#each labels as l, i (i)}
 			{#if allLabels || (i % labelEvery === 0 && n - 1 - i >= labelEvery / 2) || i === n - 1}
-				<text x={x(i)} y={height - 8} text-anchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'} class="fill-stone-400 text-[10px]">{l}</text>
+				<text x={x(i)} y={height - 8} text-anchor={isBar ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'} class="fill-stone-400 text-[10px]">{l}</text>
 			{/if}
 		{/each}
 
 		{#if hover !== null}
-			<line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + ih} class="stroke-stone-300 dark:stroke-stone-600" />
+			{#if isBar}
+				<rect x={x(hover) - slot / 2} y={pad.t} width={slot} height={ih} class="fill-stone-100 dark:fill-stone-800" />
+			{:else}
+				<line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={pad.t + ih} class="stroke-stone-300 dark:stroke-stone-600" />
+			{/if}
 		{/if}
+		{#each bars as s, j (s.key)}
+			{#each s.values as v, i (i)}
+				{#if v > 0}
+					<rect x={x(i) + (j - bars.length / 2) * bw} y={y(v)} width={Math.max(1, bw - 1)} height={pad.t + ih - y(v)} rx="1" fill={s.color} />
+				{/if}
+			{/each}
+		{/each}
 		{#each paths as { s, d } (s.key)}
 			<path {d} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
 		{/each}
 		{#if hover !== null}
-			{#each series as s (s.key)}
+			{#each paths as { s } (s.key)}
 				<circle cx={x(hover)} cy={y(s.values[hover] ?? 0)} r="4" fill={s.color} stroke="var(--viz-surface)" stroke-width="2" />
 			{/each}
 		{/if}
