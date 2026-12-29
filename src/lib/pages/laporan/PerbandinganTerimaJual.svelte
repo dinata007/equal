@@ -12,6 +12,7 @@
 	import type { Col } from '#lib/components/data/types.ts';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
+	import { axisOf } from '#lib/components/chart/axis.ts';
 
 	let { year, years, storeId, location }: { year: number; /** tahun yang punya data, terbaru dulu */ years: number[]; storeId: string; location: string } = $props();
 
@@ -140,14 +141,9 @@
 			const one = build(1, p.col);
 			const two = build(2, p.col);
 			const [c1, c2] = [sum(one.cmp), sum(two.cmp)];
-			return { ...p, one, two, t1: sum(one.all), t2: sum(two.all), diff: c2 - c1, pct: pct(c2, c1), top: niceTop(Math.max(1, ...one.all, ...two.all)) };
+			return { ...p, one, two, t1: sum(one.all), t2: sum(two.all), diff: c2 - c1, pct: pct(c2, c1), ...axisOf(Math.max(...one.all, ...two.all)) };
 		})
 	);
-	function niceTop(max: number) {
-		const raw = max / 4;
-		const p = Math.pow(10, Math.floor(Math.log10(raw)));
-		return ([1, 2, 2.5, 5, 10].map((m) => m * p).find((s) => s >= raw) ?? p * 10) * 4;
-	}
 
 	/* ---------------- grafik ---------------- */
 	let w = $state(480);
@@ -250,7 +246,8 @@
 				</div>
 			{/if}
 
-			<div class="grid gap-6 lg:grid-cols-2">
+			<!-- selalu bersebelahan; di layar sempit (HP) digeser ke samping -->
+			<div class="grid grid-cols-[repeat(2,minmax(280px,1fr))] gap-4 overflow-x-auto lg:gap-6">
 				{#each panels as p (p.key)}
 					<div class="min-w-0">
 						<div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
@@ -261,7 +258,7 @@
 						</div>
 						<div class="relative w-full min-w-0" bind:clientWidth={w}>
 							<svg width={w} height={H} class="block" role="img" aria-label="{p.label} per bulan, {name1} vs {name2}{kat ? `, kategori ${kat}` : ''}" onpointerleave={() => (hover = null)}>
-								{#each [0, 1, 2, 3, 4].map((i) => (p.top / 4) * i) as t (t)}
+								{#each p.ticks as t (t)}
 									<line x1={pad.l} x2={w - pad.r} y1={yOf(t, p.top)} y2={yOf(t, p.top)} stroke="var(--viz-grid)" />
 									<text x={pad.l - 8} y={yOf(t, p.top)} dy="0.32em" text-anchor="end" class="fill-stone-400 text-[10px] tabular-nums">{compact(t)}</text>
 								{/each}
