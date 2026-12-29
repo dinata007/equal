@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Laporan fast moving per bulan: pilih bulan di atas tabel → design yang pertama kali diterima toko di bulan itu; qty & status per 10 hari
+	 * Laporan fast moving per bulan: pilih bulan di atas tabel → design yang pertama kali diterima toko di bulan itu; stok, qty & status per 10 hari
 	 * sejak tgl terima pertama (hari 1–10 s.d. 51–60), urut qty terjual bulan itu terbanyak. 10 baris per halaman. Data dari toko-report-fastmoving.ts (periode 10 hari setahun).
 	 */
 	import { addDays, date, num } from '#lib/util/format.ts';
@@ -23,8 +23,8 @@
 	let monthSel = $state<number | null>(null);
 	const month = $derived(monthSel != null && monthSel <= maxMonth ? monthSel : maxMonth);
 	type Status = 'Fast' | 'Mid' | 'Slow' | '-';
-	/** qty & sell-through per 10 hari sejak tgl terima pertama: null = periode belum dimulai / belum ada terima */
-	type Win = { qty: number; st: number | null; status: Status; partial: boolean } | null;
+	/** stok (barang tersedia), qty & sell-through per 10 hari sejak tgl terima pertama: null = periode belum dimulai / belum ada terima */
+	type Win = { stok: number; qty: number; st: number | null; status: Status; partial: boolean } | null;
 	type Row = {
 		id: string;
 		rank: number;
@@ -83,7 +83,7 @@
 			if (!d0 || addDays(d0, 10 * k) > today) return null;
 			const st = avail > 0 ? (qty / avail) * 100 : null;
 			// qty = terjual di 10 hari itu saja (hari 1–10 termasuk jual sebelum tgl terima)
-			return { qty, st, status: statusOf(st), partial: addDays(d0, 10 * k + 9) > today };
+			return { stok: avail, qty, st, status: statusOf(st), partial: addDays(d0, 10 * k + 9) > today };
 		});
 	}
 
@@ -127,6 +127,8 @@
 		...Array.from({ length: WINDOWS }, (_, k): Col<Row>[] => {
 			const mg = `Hari ${k * 10 + 1}–${k * 10 + 10}`;
 			return [
+				// stok = barang tersedia di 10 hari itu (sisa sebelumnya + diterima di 10 hari itu), pembagi status
+				{ key: `s${k + 1}`, label: `Stok ${mg}`, align: 'right', value: (r) => (r.win[k] ? r.win[k].stok : ''), format: (v) => (v === '' ? '' : num(v)), sum: true, filter: false },
 				// qty terjual di 10 hari itu, lalu status (sell-through 10 hari itu)
 				{ key: `q${k + 1}`, label: `Qty ${mg}`, align: 'right', value: (r) => (r.win[k] ? r.win[k].qty : ''), format: (v) => (v === '' ? '' : num(v)), sum: true, filter: false },
 				// nilai = status (filter pilihan Fast/Mid/Slow; urut Fast → Mid → Slow), tampil status + sell-through %
@@ -206,7 +208,7 @@
 <p class="no-print mt-2 text-xs text-stone-400">
 	Hanya design yang pertama kali diterima toko (nota TERIMA pertama) pada bulan terpilih. Penjualan = nota JUAL + KIRIM MP, tanpa nota batal.
 	Peringkat (#) = qty terjual pada bulan terpilih terbanyak{#if asOf} (bulan berjalan: s.d. hari ini){/if}; sama banyak → yang lebih banyak di tgl 1–10, lalu 11–20, 21–akhir, lalu nilai jual; 10 design per halaman.
-	Hari 1–10 s.d. 51–60 dihitung dari Tgl Terima (nota TERIMA pertama design di toko = hari 1): Qty = terjual di 10 hari itu; Status = sell-through 10 hari itu saja,
-	qty terjual di 10 hari itu ÷ barang tersedia (sisa dari periode sebelumnya = diterima − terjual, ditambah yang diterima di 10 hari itu) (* = 10 hari yang masih berjalan, s.d. hari ini; kosong = belum sampai). Diterima / Terjual = sejak terima pertama s.d. hari ini; % Terjual = Terjual ÷ Diterima.
+	Hari 1–10 s.d. 51–60 dihitung dari Tgl Terima (nota TERIMA pertama design di toko = hari 1): Stok = barang tersedia di 10 hari itu (sisa dari periode sebelumnya = diterima − terjual, ditambah yang diterima di 10 hari itu; retur & koreksi tidak dihitung);
+	Qty = terjual di 10 hari itu; Status = sell-through 10 hari itu saja = Qty ÷ Stok (* = 10 hari yang masih berjalan, s.d. hari ini; kosong = belum sampai). Diterima / Terjual = sejak terima pertama s.d. hari ini; % Terjual = Terjual ÷ Diterima.
 	80% atau lebih = Fast, 60%–80% = Mid, di bawah 60% = Slow; "-" bila tidak ada barang tersedia.
 </p>
