@@ -16,6 +16,7 @@
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { byMonth, tintCols } from '#lib/components/data/tints.ts';
 
 	let {
 		data,
@@ -152,7 +153,7 @@
 	const grandJual = $derived(rows.reduce((s, r) => s + r.jual, 0));
 	const grandQty = $derived(rows.reduce((s, r) => s + r.qty, 0));
 
-	const columns = $derived<Col<Row>[]>([
+	const columns = $derived(tintCols<Row>([
 		...dims.map((d): Col<Row> => ({ key: d.key, label: d.label, value: (r) => r[d.key] })),
 		...MONTHS.map((m, i): Col<Row> => ({ key: `m${i + 1}`, label: m, align: 'right', value: (r) => r.months[i], format: (v) => (v ? fmt(v) : ''), sum: !isAvg })),
 		{ key: 'total', label: isLaba ? 'Total Laba' : isAvg ? 'Setahun' : 'Total', align: 'right', value: (r) => r.total, format: fmt, sum: !isAvg, class: 'font-semibold' },
@@ -169,7 +170,7 @@
 					{ key: 'margin', label: 'Margin', align: 'right', value: (r) => pct(r.total, r.jual) ?? 0, format: (v) => fmtPct(v), filter: false }
 				] satisfies Col<Row>[])
 			: [])
-	]);
+	], byMonth(['qty', 'jual', 'terima', 'margin'])));
 
 	function toggle(key: PivotDim) {
 		// minimal satu kolom baris tetap aktif

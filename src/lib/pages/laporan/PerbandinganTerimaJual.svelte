@@ -10,6 +10,7 @@
 	import type { TerimaJualPeriode } from '#lib/server/toko-report-terima-jual.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { TINTS, TINT_TOTAL, tintCols } from '#lib/components/data/tints.ts';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
 	import { axisOf } from '#lib/components/chart/axis.ts';
@@ -188,11 +189,11 @@
 		];
 	});
 	const cellFmt = (v: number | string) => (typeof v === 'string' ? v : v ? fmt(v) : '–');
-	const cols = $derived<Col<TRow>[]>([
+	const cols = $derived(tintCols<TRow>([
 		{ key: 'label', label: isRp ? 'Rp' : 'Qty', value: (r) => r.label, sortable: false, filter: false, class: 'font-medium' },
 		...IDX.map((i): Col<TRow> => ({ key: `m${i + 1}`, label: label(i), align: 'right', value: (r) => r.m[i], format: cellFmt, sortable: false, filter: false })),
 		{ key: 'total', label: `Total ${N} Bulan`, align: 'right', value: (r) => r.total, format: cellFmt, sortable: false, filter: false, class: 'font-semibold' }
-	]);
+	], (k) => (k === 'total' ? TINT_TOTAL : /^m\d+$/.test(k) ? TINTS[+k.slice(1) - 1] : undefined)));
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 </script>
 

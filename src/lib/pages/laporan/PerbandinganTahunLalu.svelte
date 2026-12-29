@@ -7,6 +7,7 @@
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { byMonth, tintCols } from '#lib/components/data/tints.ts';
 	import Delta from '#lib/components/chart/Delta.svelte';
 
 	let { data, loading, error, location }: { data: PivotReport | null; loading: boolean; error: string; location: string } = $props();
@@ -71,7 +72,7 @@
 
 	// snippet sel per bulan (didefinisikan di markup)
 	const monthCells = [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11];
-	const columns = $derived<Col<Row>[]>([
+	const columns = $derived(tintCols<Row>([
 		{ key: 'kat', label: 'Kategori', value: (r) => r.kat, cell: katCell, sortable: false, filter: false },
 		{ key: 'tahun', label: 'Tahun', value: (r) => r.tahun, cell: tahunCell, sortable: false, filter: false },
 		...MONTHS.map(
@@ -86,7 +87,7 @@
 			})
 		),
 		{ key: 'total', label: 'Setahun', align: 'right', value: (r) => (r.total === Infinity ? '' : (r.total ?? '')), cell: totalCell, sortable: false, filter: false, class: 'font-semibold' }
-	]);
+	], byMonth()));
 
 	const rowClass = (r: Row) => (r.kind === 'pct' ? 'yoy-pct' : r.kind === 'prev' ? 'text-stone-500 dark:text-stone-400' : r.kat === ALL ? 'font-semibold' : '');
 </script>

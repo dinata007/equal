@@ -29,6 +29,7 @@
 	import ExcelFilter from './grid/ExcelFilter.svelte';
 	import { autoWidth, blankPrefs, compare, compile, describe, filterType, fitWidth, highlight, isActive, loadPrefs, savePrefs, text, textCompare, val, vkey, vlabel } from './grid/core.ts';
 	import type { BulkAction, Col, FilterType, FilterValue, SortKey } from './types';
+	import { autoTint } from './tints';
 
 	let {
 		rows,
@@ -102,7 +103,7 @@
 	$effect(() => savePrefs(storeKey, { ...$state.snapshot(prefs), filters: $state.snapshot(filters), query }));
 
 	/* ---------------- kolom ---------------- */
-	const colMap = $derived(new Map(columns.map((c) => [c.key, c])));
+	const colMap = $derived(new Map(autoTint(columns).map((c) => [c.key, c])));
 	const ordered = $derived.by(() => {
 		const keys = prefs.order.filter((k) => colMap.has(k));
 		columns.forEach((c, i) => !keys.includes(c.key) && keys.splice(Math.min(i, keys.length), 0, c.key));
@@ -265,17 +266,18 @@
 			columns: visible.map((c) => c.label),
 			rows: list.map((r) => visible.map((c) => (typeof val(c, r) === 'number' ? val(c, r) : text(c, r)))),
 			// kolom bertotal di grid ikut dijumlah di file
-			totals: hasSum ? visible.map((c, i) => (c.sum ? list.reduce((s, r) => s + (Number(val(c, r)) || 0), 0) : i === 0 ? 'Total' : '')) : undefined
+			totals: hasSum ? visible.map((c, i) => (c.sum ? list.reduce((s, r) => s + (Number(val(c, r)) || 0), 0) : c.total ? c.total(list) : i === 0 ? 'Total' : '')) : undefined
 		};
 	}
 
 	/* ---------------- total ---------------- */
 	const sumCols = $derived(visible.filter((c) => c.sum));
+	const totalRows = $derived(selectedRows.length ? selectedRows : filtered);
 	const sums = $derived.by(() => {
-		const src = selectedRows.length ? selectedRows : filtered;
+		const src = totalRows;
 		return Object.fromEntries(sumCols.map((c) => [c.key, src.reduce((s, r) => s + (Number(val(c, r)) || 0), 0)]));
 	});
-	const totalLabelKey = $derived(visible.find((c) => !c.sum)?.key);
+	const totalLabelKey = $derived(visible.find((c) => !c.sum && !c.total)?.key);
 
 	/* ---------------- scroll virtual ---------------- */
 	let scroller = $state<HTMLDivElement>();
@@ -831,8 +833,9 @@
 							<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 							<th
 								data-col={c.key}
-								class="group relative {frozenCls(ci)} {colDrag?.key === c.key ? 'dg-dragging' : ''}"
+								class="group relative {frozenCls(ci)} {c.tint ? 'dg-tint' : ''} {colDrag?.key === c.key ? 'dg-dragging' : ''}"
 								style={frozenStyle(ci, c.key)}
+								style:--tint={c.tint}
 								aria-sort={s ? (s.dir === 1 ? 'ascending' : 'descending') : undefined}
 								onpointerdown={(e) => (e.stopPropagation(), startColDrag(e, c, ci))}
 							>
@@ -904,7 +907,7 @@
 								</td>
 							{/if}
 							{#each visible as c, ci (c.key)}
-								<td class="{alignCls(c)} {c.class ?? ''} {frozenCls(ci)}" style={frozenStyle(ci, c.key)}>
+								<td class="{alignCls(c)} {c.class ?? ''} {frozenCls(ci)} {c.tint ? 'dg-tint' : ''}" style={frozenStyle(ci, c.key)} style:--tint={c.tint}>
 									{#if c.cell}{@render c.cell(r)}{:else}{text(c, r)}{/if}
 								</td>
 							{/each}
@@ -920,8 +923,8 @@
 						<tr>
 							{#if showSel}<td class="dg-sticky dg-sel" style="left: 0"></td>{/if}
 							{#each visible as c, ci (c.key)}
-								<td class="{alignCls(c)} {frozenCls(ci)}" style={frozenStyle(ci, c.key)}>
-									{#if c.sum}{fmtFor(c)(sums[c.key])}{:else if c.key === totalLabelKey}
+								<td class="{alignCls(c)} {frozenCls(ci)} {c.tint ? 'dg-tint' : ''}" style={frozenStyle(ci, c.key)} style:--tint={c.tint}>
+									{#if c.sum}{fmtFor(c)(sums[c.key])}{:else if c.total}{c.total(totalRows)}{:else if c.key === totalLabelKey}
 										{selectedRows.length ? `Total ${num(selectedRows.length)} terpilih` : 'Total'}
 									{/if}
 								</td>

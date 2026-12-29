@@ -531,6 +531,63 @@ html.theme-vt::view-transition-new(root) {
 .dg tfoot td.dg-sticky {
 	z-index: 3;
 }
+/* tabel biasa (bukan DataTable): warna per kolom, urutan sama dengan autoTint di tints.ts.
+   Baris dengan sel gabungan (colspan) dilewati karena urutan kolomnya bergeser. */
+:is(.table-erp, .tint-cols) tr:not(:has(> [colspan])) > :is(th, td) {
+	--tint-layer: color-mix(in oklab, var(--tint) 10%, transparent);
+	background-image: linear-gradient(var(--tint-layer), var(--tint-layer));
+}
+:is(.table-erp, .tint-cols) tr:not(:has(> [colspan])) > th {
+	--tint-layer: color-mix(in oklab, var(--tint) 24%, transparent);
+}
+:is(.table-erp, .tint-cols) tr > :first-child {
+	--tint: #64748b;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 2) {
+	--tint: var(--viz-1);
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 3) {
+	--tint: var(--viz-2);
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 4) {
+	--tint: var(--viz-3);
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 5) {
+	--tint: var(--viz-4);
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 6) {
+	--tint: var(--viz-5);
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 7) {
+	--tint: #06b6d4;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 8) {
+	--tint: #ef4444;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 9) {
+	--tint: #84cc16;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 10) {
+	--tint: #6366f1;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 11) {
+	--tint: #a16207;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 12) {
+	--tint: #d946ef;
+}
+:is(.table-erp, .tint-cols) tr > :nth-child(12n + 13) {
+	--tint: #eab308;
+}
+/* kolom berwarna (Col.tint): lapisan di atas latar biasa; saat baris disorot / dipilih, warna sorotan yang tampil */
+.dg .dg-tint {
+	--tint-layer: color-mix(in oklab, var(--tint) 10%, transparent);
+	background-image: linear-gradient(var(--tint-layer), var(--tint-layer));
+}
+.dg th.dg-tint,
+.dg tfoot td.dg-tint {
+	--tint-layer: color-mix(in oklab, var(--tint) 24%, transparent);
+}
 .dg tr.dg-spacer td {
 	height: auto;
 	padding: 0;

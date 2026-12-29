@@ -256,7 +256,7 @@
 						<button type="button" class="btn btn-secondary" onclick={addProduct} disabled={!customerId || loading}><Plus class="size-4" /> Tambah Artikel</button>
 					</div>
 					<div class="overflow-x-auto">
-						<table class="w-full min-w-[760px] text-sm">
+						<table class="tint-cols w-full min-w-[760px] text-sm">
 							<thead class="bg-stone-50 text-left text-xs text-stone-500 dark:bg-stone-800/50">
 								<tr><th class="px-3 py-2">Artikel</th><th class="w-24 px-2 py-2">Qty</th><th class="w-36 px-2 py-2">Harga</th><th class="w-28 px-2 py-2">Diskon %</th><th class="w-36 px-2 py-2 text-right">Total</th><th class="w-10"></th></tr>
 							</thead>
