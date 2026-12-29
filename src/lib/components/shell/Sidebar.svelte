@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { tooltip } from '#lib/dom/tooltip.ts';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { ChevronsLeft, ChevronsRight, LayoutDashboard, Search } from '@lucide/svelte';
+	import { ChevronsLeft, ChevronsRight, LayoutDashboard, LogOut, Search } from '@lucide/svelte';
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { MENU, firstLeaf, visibleTree } from '#lib/domain/menu.ts';
 	import { shell } from '#lib/state/ui.svelte.ts';
@@ -13,6 +14,14 @@
 
 	const tree = $derived(visibleTree(MENU, (p) => auth.can(p)));
 	const path = $derived(page.url.pathname);
+
+	let leaving = $state(false);
+	async function logout() {
+		leaving = true;
+		await auth.logout();
+		goto('/login');
+	}
+	const logoutCls = 'grid size-10 place-items-center rounded-lg text-stone-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-500/10 dark:hover:text-rose-400';
 </script>
 
 <div class="flex h-full flex-col">
@@ -44,6 +53,16 @@
 				</a>
 			{/each}
 		</nav>
+		{#if auth.user}
+			<div class="flex shrink-0 flex-col items-center gap-1 border-t border-stone-200/70 py-3 dark:border-stone-800/70">
+				<a href="/profil" aria-label="Profil {auth.user.name}" {@attach tooltip(auth.user.name, { placement: 'right' })} class="rounded-full">
+					<Avatar id={auth.user.id} name={auth.user.name} ver={auth.user.avatar} />
+				</a>
+				<button type="button" class={logoutCls} onclick={logout} disabled={leaving} aria-label="Logout" {@attach tooltip('Logout', { placement: 'right' })}>
+					<LogOut class="size-5" />
+				</button>
+			</div>
+		{/if}
 	{:else}
 		<div class="px-3 pb-2">
 			<button
@@ -71,13 +90,18 @@
 			<MenuTree nodes={tree} {onnavigate} />
 		</nav>
 		{#if auth.user}
-			<a href="/profil" onclick={onnavigate} class="m-3 flex items-center gap-3 rounded-xl border border-stone-200 p-2.5 transition hover:bg-stone-50 dark:border-stone-800 dark:hover:bg-stone-800/50">
-				<Avatar id={auth.user.id} name={auth.user.name} ver={auth.user.avatar} />
-				<span class="min-w-0 flex-1 leading-tight">
-					<span class="block truncate text-sm font-medium">{auth.user.name}</span>
-					<span class="block truncate text-xs text-stone-500">{auth.accessLabel}</span>
-				</span>
-			</a>
+			<div class="m-3 flex items-center gap-1 rounded-xl border border-stone-200 p-1 dark:border-stone-800">
+				<a href="/profil" onclick={onnavigate} class="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1.5 transition hover:bg-stone-50 dark:hover:bg-stone-800/50">
+					<Avatar id={auth.user.id} name={auth.user.name} ver={auth.user.avatar} />
+					<span class="min-w-0 flex-1 leading-tight">
+						<span class="block truncate text-sm font-medium">{auth.user.name}</span>
+						<span class="block truncate text-xs text-stone-500">{auth.accessLabel}</span>
+					</span>
+				</a>
+				<button type="button" class="{logoutCls} shrink-0" onclick={logout} disabled={leaving} aria-label="Logout" {@attach tooltip()}>
+					<LogOut class="size-5" />
+				</button>
+			</div>
 		{/if}
 	{/if}
 </div>
