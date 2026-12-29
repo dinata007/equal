@@ -68,7 +68,7 @@
 					{#if e.memo}<span class="w-full truncate text-xs text-stone-500 sm:w-auto">{e.memo}</span>{/if}
 				</div>
 				<div class="overflow-x-auto">
-					<table class="w-full text-sm">
+					<table class="tint-cols w-full text-sm">
 						<tbody>
 							{#each e.lines as l, i (i)}
 								<tr class="border-b border-stone-50 last:border-0 dark:border-stone-800/50">

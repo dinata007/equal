@@ -9,6 +9,7 @@
 	import type { PaymentReport } from '#lib/server/toko-report-pembayaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { TINTS, TINT_TOTAL, byMonth, tintCols } from '#lib/components/data/tints.ts';
 
 	let { data, loading, error, year, location }: { data: PaymentReport | null; loading: boolean; error: string; year: number; location: string } = $props();
 
@@ -64,14 +65,14 @@
 			total: sumRow(grid[metric][m])
 		}))
 	);
-	const dayCols = $derived<Col<DayRow>[]>([
+	const dayCols = $derived(tintCols<DayRow>([
 		{ key: 'bulan', label: 'Bulan', value: (r) => r.m, format: (v) => MONTHS[v], filter: false, sortable: false },
 		...Array.from(
 			{ length: 31 },
 			(_, d): Col<DayRow> => ({ key: `d${d + 1}`, label: String(d + 1), align: 'right', value: (r) => r.days[d] ?? '', cell: dayCells[d], filter: false, sortable: false })
 		),
 		{ key: 'total', label: 'Total', align: 'right', value: (r) => r.total, format: money, sum: true, class: 'font-semibold', filter: false, sortable: false }
-	]);
+	], (k) => (k === 'total' ? TINT_TOTAL : /^d\d+$/.test(k) ? TINTS[Math.min(2, Math.floor((+k.slice(1) - 1) / 10))] : undefined)));
 
 	/* ---------- per bulan: baris = ukuran, kolom = bulan ---------- */
 	type MonthRow = { id: string; label: string; months: (number | null)[]; total: number; count: boolean };
@@ -82,7 +83,7 @@
 		};
 		return [row('nota', 'Bayar saat Nota', grid.nota), row('lunas', 'Pelunasan Hutang', grid.lunas), row('total', 'Total Diterima', grid.total), row('n', 'Jumlah Transaksi', grid.n, true)];
 	});
-	const monthCols = $derived<Col<MonthRow>[]>([
+	const monthCols = $derived(tintCols<MonthRow>([
 		{ key: 'label', label: 'Keterangan', value: (r) => r.label, filter: false, sortable: false },
 		...MON.map(
 			(m, i): Col<MonthRow> => ({
@@ -96,7 +97,7 @@
 			})
 		),
 		{ key: 'total', label: 'Setahun', align: 'right', value: (r) => r.total, cell: monthTotalCell, filter: false, sortable: false, class: 'font-semibold' }
-	]);
+	], byMonth()));
 
 	const totals = $derived({ nota: sumRow(grid.nota.flat()), lunas: sumRow(grid.lunas.flat()), total: sumRow(grid.total.flat()) });
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;

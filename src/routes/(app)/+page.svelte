@@ -1158,7 +1158,7 @@
 				{/if}
 			</div>
 			<div class="overflow-x-auto">
-				<table class="w-full text-sm">
+				<table class="tint-cols w-full text-sm">
 					<thead>
 						<tr class="text-left text-[11px] font-semibold tracking-wide text-stone-400 uppercase">
 							<th class="py-2 pr-2 pl-4 font-semibold sm:pl-5">Customer</th>

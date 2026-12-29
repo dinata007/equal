@@ -148,7 +148,7 @@
 
 		<!-- tabel angka (bulan ke samping) -->
 		<div class="overflow-x-auto border-t border-stone-100 dark:border-stone-800">
-			<table class="w-full text-xs tabular-nums">
+			<table class="tint-cols w-full text-xs tabular-nums">
 				<thead>
 					<tr class="text-stone-500">
 						<th class="sticky left-0 bg-white px-3 py-2 text-left font-medium dark:bg-stone-900">Keterangan</th>

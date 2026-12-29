@@ -18,6 +18,7 @@
 	 * Legenda di luar komponen (pemanggil yang mengatur seri mana yang tampil).
 	 */
 	import { compact } from '#lib/util/format.ts';
+	import { axisOf } from './axis.ts';
 
 	let {
 		series,
@@ -55,14 +56,7 @@
 	const w = $derived(allLabels ? Math.max(vw, pad.l + pad.r + Math.max(1, n - 1) * MIN_STEP) : vw);
 	const iw = $derived(Math.max(10, w - pad.l - pad.r));
 	const ih = $derived(height - pad.t - pad.b);
-	const max = $derived(Math.max(4, ...series.flatMap((s) => s.values)));
-	/** puncak sumbu = angka depan dibulatkan ke atas (20rb lebih → 30rb, 2 M lebih → 3 M); jarak garis mengikuti angka depannya */
-	const axis = $derived.by(() => {
-		const p = Math.pow(10, Math.floor(Math.log10(max)));
-		const lead = Math.ceil(max / p);
-		const step = [0.2, 0.5, 0.5, 1, 1, 1, 1, 2, 3, 2][lead - 1];
-		return { top: lead * p, ticks: Array.from({ length: Math.round(lead / step) + 1 }, (_, i) => i * step * p) };
-	});
+	const axis = $derived(axisOf(Math.max(...series.flatMap((s) => s.values))));
 	const top = $derived(axis.top);
 	const ticks = $derived(axis.ticks);
 	const isBar = $derived(kind === 'bar');

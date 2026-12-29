@@ -11,11 +11,15 @@ export interface Col<R> {
 	/** format tampilan (nilai mentah tetap dipakai untuk sort/cari) */
 	format?: (v: any) => string;
 	class?: string;
+	/** warna latar kolom (CSS color), tipis di isi & lebih tegas di judul / total; untuk mengelompokkan kolom. Kosong = otomatis (autoTint di tints.ts) */
+	tint?: string;
 	sortable?: boolean;
 	/** jenis filter kolom; default ditebak dari data. `false` = tanpa filter */
 	filter?: FilterKind | false;
 	/** tampilkan jumlah kolom ini di baris total */
 	sum?: boolean;
+	/** isi baris total yang bukan penjumlahan (mis. persen), dari baris yang tampil / terpilih; perlu minimal satu kolom `sum` */
+	total?: (rows: R[]) => string;
 	/** lebar awal (px); default diukur dari isi */
 	width?: number;
 	/** boleh disembunyikan lewat pengaturan kolom (default true) */

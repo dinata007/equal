@@ -4,6 +4,7 @@
 	 * Supplier / Customer / SPG, pivot laba kotor per Kategori, harga jual rata-rata per pcs per Kategori,
 	 * perbandingan qty & Rp per kategori vs tahun lalu, perbandingan 4 bulan menjelang Idul Fitri vs tahun lalu, penjualan per SPG/sales per kategori,
 	 * pembayaran customer per hari / per bulan, dan fast moving per design per bulan (tgl 1–15 & 16–akhir bulan).
+	 * Di atas Analisa Otomatis: perbandingan penerimaan & penjualan dua periode 5 bulan, bulan awal bebas dipilih.
 	 * Paling bawah: Analisa Otomatis (analisa, permasalahan, solusi, catatan) dari semua data di atas.
 	 * Data diambil sekali di halaman ini lalu dibagikan ke kartu-kartunya.
 	 */
@@ -19,6 +20,7 @@
 	import ReportShell from './ReportShell.svelte';
 	import PivotQtyPenjualan from './PivotQtyPenjualan.svelte';
 	import PerbandinganTahunLalu from './PerbandinganTahunLalu.svelte';
+	import PerbandinganTerimaJual from './PerbandinganTerimaJual.svelte';
 	import PerbandinganLebaran from './PerbandinganLebaran.svelte';
 	import PerbandinganBulanan from './PerbandinganBulanan.svelte';
 	import LaporanPembayaran from './LaporanPembayaran.svelte';
@@ -131,6 +133,10 @@
 
 	<div class="mt-6">
 		<PerbandinganBulanan {year} {storeId} {location} />
+	</div>
+
+	<div class="mt-6">
+		<PerbandinganTerimaJual {year} {years} {storeId} {location} />
 	</div>
 
 	<div class="mt-6">

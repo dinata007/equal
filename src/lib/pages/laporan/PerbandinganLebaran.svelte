@@ -12,6 +12,7 @@
 	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { byCompare, tintCols } from '#lib/components/data/tints.ts';
 	import DateInput from '#lib/components/ui/DateInput.svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
 
@@ -168,7 +169,7 @@
 	const peakPrev = $derived(peak('prev'));
 
 	/* ---------------- tabel ---------------- */
-	const monthCols = $derived<Col<MonthRow>[]>([
+	const monthCols = $derived(tintCols<MonthRow>([
 		{ key: 'label', label: 'Bulan', value: (r) => r.i, cell: monthLabel, filter: false },
 		{ key: 'prevDates', label: `Tanggal ${prevYear}`, value: (r) => r.prevDates, sortable: false, filter: false, class: 'text-stone-500' },
 		{ key: 'prev', label: String(prevYear), align: 'right', value: (r) => r.prev, format: (v) => fmt(v), sum: true, filter: false },
@@ -176,16 +177,14 @@
 		{ key: 'cur', label: String(year), align: 'right', value: (r) => r.cur ?? '', cell: monthCur, sum: true, filter: false, class: 'font-semibold' },
 		{ key: 'pct', label: '± %', align: 'right', value: (r) => r.pct ?? '', cell: monthPct, filter: false },
 		{ key: 'diff', label: 'Selisih', align: 'right', value: (r) => r.diff ?? '', format: (v) => (v === '' ? '' : (v > 0 ? '+' : '') + fmt(v)), sum: true, filter: false }
-	]);
-	const katCols = $derived<Col<KatRow>[]>([
+	], byCompare(['prevDates', 'prev'], ['curDates', 'cur'])));	const katCols = $derived(tintCols<KatRow>([
 		{ key: 'kat', label: 'Kategori', value: (r) => r.kat, filter: false },
 		{ key: 'prev', label: String(prevYear), align: 'right', value: (r) => r.prev, format: (v) => fmt(v), sum: true, filter: false },
 		{ key: 'cur', label: String(year), align: 'right', value: (r) => r.cur, format: (v) => fmt(v), sum: true, filter: false, class: 'font-semibold' },
 		{ key: 'pct', label: '± %', align: 'right', value: (r) => r.pct ?? '', cell: katPct, filter: false },
 		{ key: 'diff', label: 'Selisih', align: 'right', value: (r) => r.diff, format: (v) => (v > 0 ? '+' : '') + fmt(v), sum: true, filter: false },
 		{ key: 'share', label: `Porsi ${year}`, align: 'right', value: (r) => r.share, format: (v) => `${num(Math.round(v * 10) / 10)}%`, filter: false }
-	]);
-
+	], byCompare(['prevDates', 'prev'], ['curDates', 'cur'])));
 	/* ---------------- grafik batang per bulan ---------------- */
 	let width = $state(0);
 	const H = 220;

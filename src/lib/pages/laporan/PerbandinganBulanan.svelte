@@ -11,6 +11,7 @@
 	import type { LebaranReport } from '#lib/server/toko-report-lebaran.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
+	import { byCompare, tintCols } from '#lib/components/data/tints.ts';
 	import Select from '#lib/components/ui/Select.svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
 
@@ -175,21 +176,21 @@
 	const peak2 = $derived(peak('two'));
 
 	/* ---------------- tabel ---------------- */
-	const dekadCols = $derived<Col<DekadRow>[]>([
+	const dekadCols = $derived(tintCols<DekadRow>([
 		{ key: 'label', label: '10 Hari', value: (r) => r.i, cell: dekadLabel, filter: false },
 		{ key: 'one', label: `Bulan 1 · ${monthName(b1)}`, align: 'right', value: (r) => r.one ?? '', format: (v) => (v === '' ? '' : fmt(v)), sum: true, filter: false },
 		{ key: 'two', label: `Bulan 2 · ${monthName(b2)}`, align: 'right', value: (r) => r.two ?? '', cell: twoCell, sum: true, filter: false, class: 'font-semibold' },
 		{ key: 'pct', label: '± %', align: 'right', value: (r) => r.pct ?? '', cell: dekadPct, filter: false },
 		{ key: 'diff', label: 'Selisih', align: 'right', value: (r) => r.diff ?? '', format: (v) => (v === '' ? '' : (v > 0 ? '+' : '') + fmt(v)), sum: true, filter: false }
-	]);
-	const katCols = $derived<Col<KatRow>[]>([
+	], byCompare(['one'], ['two'])));
+	const katCols = $derived(tintCols<KatRow>([
 		{ key: 'kat', label: 'Kategori', value: (r) => r.kat, filter: false },
 		{ key: 'one', label: `Bulan 1 · ${monthName(b1)}`, align: 'right', value: (r) => r.one, format: (v) => fmt(v), sum: true, filter: false },
 		{ key: 'two', label: `Bulan 2 · ${monthName(b2)}`, align: 'right', value: (r) => r.two, format: (v) => fmt(v), sum: true, filter: false, class: 'font-semibold' },
 		{ key: 'pct', label: '± %', align: 'right', value: (r) => r.pct ?? '', cell: katPct, filter: false },
 		{ key: 'diff', label: 'Selisih', align: 'right', value: (r) => r.diff, format: (v) => (v > 0 ? '+' : '') + fmt(v), sum: true, filter: false },
 		{ key: 'share', label: 'Porsi Bulan 2', align: 'right', value: (r) => r.share, format: (v) => `${num(Math.round(v * 10) / 10)}%`, filter: false }
-	]);
+	], byCompare(['one'], ['two'])));
 
 	/* ---------------- grafik batang: per 10 hari atau per kategori (ikut pilihan Baris) ---------------- */
 	/** kategori di grafik: terbesar dulu, sisanya digabung "Lainnya" supaya batang tetap terbaca */
