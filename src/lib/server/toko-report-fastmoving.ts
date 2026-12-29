@@ -25,10 +25,10 @@ export interface FastMovingReport {
 	/** tanggal hari ini (batas periode 10 hari yang masih berjalan) */
 	today: string;
 	/**
-	 * designs[i] = [kode model, nama design, kategori, qty diterima toko s.d. akhir tahun, qty terjual s.d. akhir tahun, tgl terima pertama ('' = belum ada)];
+	 * designs[i] = [kode model, nama design, kategori, qty diterima toko s.d. akhir tahun, qty terjual s.d. akhir tahun, tgl terima pertama ('' = belum ada), departemen (M_PRODUK_DEPT2)];
 	 * design yang terjual di tahun terpilih + design yang pertama kali diterima toko di tahun terpilih (walau belum terjual)
 	 */
-	designs: [string, string, string, number, number, string][];
+	designs: [string, string, string, number, number, string, string][];
 	/** deret datar [indeks design, periode 0–35 (bulan − 1) × 3 + (0: tgl 1–10, 1: 11–20, 2: 21–akhir), qty, nilai jual Rp, …] (4 angka per baris) */
 	facts: number[];
 	/**
@@ -90,10 +90,12 @@ export async function tokoFastMoving(user: SessionUser, year: unknown, selectedS
 		-- nama design & kategori sekali per model (nama sama dengan pivot Report Penjualan)
 		SELECT u.model_id,
 		       RTRIM(COALESCE(NULLIF(RTRIM(md.model_id_lama), ''), NULLIF(RTRIM(md.model_produk), ''), md.nama, u.model_id, '-')) AS design,
-		       RTRIM(COALESCE(k.nama, NULLIF(RTRIM(md.grup_dept), ''), '-')) AS kat
+		       RTRIM(COALESCE(k.nama, NULLIF(RTRIM(md.grup_dept), ''), '-')) AS kat,
+		       RTRIM(COALESCE(NULLIF(RTRIM(d2.nama), ''), NULLIF(RTRIM(md.dept_id), ''), '-')) AS sub
 		FROM #m u
 		LEFT JOIN dbo.M_PRODUK_MODEL md ON md.model_id = u.model_id
-		LEFT JOIN dbo.M_PRODUK_DEPT k ON k.grup_dept = md.grup_dept;
+		LEFT JOIN dbo.M_PRODUK_DEPT k ON k.grup_dept = md.grup_dept
+		LEFT JOIN dbo.M_PRODUK_DEPT2 d2 ON d2.grup_dept = md.grup_dept AND d2.dept_id = md.dept_id;
 
 		SELECT model_id, per, qty, amt FROM #f;
 
@@ -133,7 +135,7 @@ export async function tokoFastMoving(user: SessionUser, year: unknown, selectedS
 	for (const r of designRows) {
 		const id = text(r.model_id);
 		const [terima, jual] = tot.get(id) ?? [0, 0];
-		index.set(id, designs.push([id, text(r.design), text(r.kat), terima, jual, firstIn.get(id) ?? '']) - 1);
+		index.set(id, designs.push([id, text(r.design), text(r.kat), terima, jual, firstIn.get(id) ?? '', text(r.sub)]) - 1);
 	}
 	const stWindows: number[] = [];
 	for (const r of weekRows) {
