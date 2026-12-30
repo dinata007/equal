@@ -8,7 +8,7 @@
 <script lang="ts">
 	/**
 	 * Report Customer: peta Indonesia penjualan setahun per provinsi (satu warna, makin gelap makin besar).
-	 * Klik provinsi (peta / daftar) → tabel kota di provinsi itu; klik kota → tabel customer kota itu.
+	 * Klik provinsi (peta / daftar) → tabel kota, customer & kategori di provinsi itu; klik baris → hanya kota itu.
 	 * Provinsi customer = kolom wilayah master customer; bila kosong / tidak dikenali, dari kota (nama provinsi di kolom kota,
 	 * atau provinsi kota itu di data peta). Yang tetap tidak dikenali masuk "Tanpa provinsi" di daftar.
 	 */
@@ -47,7 +47,9 @@
 	const fmt = $derived(measure === 'amt' ? short : measure === 'qty' ? (v: number) => `${num(v)} pcs` : (v: number) => `${num(v)} customer`);
 
 	type Agg = { amt: number; qty: number; cust: Set<number> };
-	type City = Agg & { label: string; labels: Map<string, number> };
+	/** penjualan satu customer di satu kategori */
+	type Sale = { ci: number; kat: string; amt: number; qty: number };
+	type City = Agg & { label: string; labels: Map<string, number>; sales: Map<string, Sale> };
 	type Prov = Agg & { city: Map<string, City> };
 	const val = (a: Agg) => (measure === 'amt' ? a.amt : measure === 'qty' ? a.qty : a.cust.size);
 	const add = (a: Agg, ci: number, qty: number, amt: number) => {
@@ -59,11 +61,10 @@
 	const NO_PROV = 'Tanpa provinsi';
 	const NO_KOTA = 'Tanpa kota';
 
-	/** rangkuman provinsi → kota, & penjualan per customer (tiap customer hanya di satu kota) */
+	/** rangkuman provinsi → kota → customer per kategori (tiap customer hanya di satu kota) */
 	const agg = $derived.by(() => {
 		const prov = new Map<string, Prov>();
-		const cust = new Map<number, { amt: number; qty: number }>();
-		if (!data || !peta) return { prov, cust };
+		if (!data || !peta) return { prov };
 		const kotas = data.kotas ?? [];
 		const provs = data.provs ?? [];
 		// provinsi & kota per customer dihitung sekali
@@ -80,19 +81,21 @@
 				let p = prov.get(pk);
 				if (!p) prov.set(pk, (p = { amt: 0, qty: 0, cust: new Set(), city: new Map() }));
 				let c = p.city.get(ck);
-				if (!c) p.city.set(ck, (c = { amt: 0, qty: 0, cust: new Set(), label: raw, labels: new Map() }));
+				if (!c) p.city.set(ck, (c = { amt: 0, qty: 0, cust: new Set(), label: raw, labels: new Map(), sales: new Map() }));
 				memo.set(ci, (m = { p, c, raw }));
 			}
 			add(m.p, ci, qty, amt);
 			add(m.c, ci, qty, amt);
 			m.c.labels.set(m.raw, (m.c.labels.get(m.raw) ?? 0) + amt);
-			const k = cust.get(ci);
-			if (k) ((k.qty += qty), (k.amt += amt));
-			else cust.set(ci, { qty, amt });
+			const kat = data.designs[data.facts[i]]?.[0] || '-';
+			const sk = `${ci}|${kat}`;
+			const s = m.c.sales.get(sk);
+			if (s) ((s.qty += qty), (s.amt += amt));
+			else m.c.sales.set(sk, { ci, kat, qty, amt });
 		}
 		// nama kota = ejaan dengan penjualan terbesar
 		for (const p of prov.values()) for (const c of p.city.values()) c.label = [...c.labels.entries()].sort((x, y) => y[1] - x[1])[0][0];
-		return { prov, cust };
+		return { prov };
 	});
 
 	const total = $derived([...agg.prov.values()].reduce((t, a) => t + val(a), 0));
@@ -134,23 +137,30 @@
 	}
 	const closeDetail = () => ((pickProv = ''), (pickCity = ''));
 
-	type DetailRow = { id: string; name: string; amt: number; qty: number; cust: number; share: number };
+	/** satu baris = satu customer di satu kategori */
+	type DetailRow = { id: string; ck: string; kota: string; customer: string; kat: string; amt: number; qty: number; share: number };
 	const detailRows = $derived.by<DetailRow[]>(() => {
-		const list: DetailRow[] = selCity
-			? [...selCity.cust].map((ci) => ({ id: String(ci), name: data?.customers[ci] ?? '-', ...agg.cust.get(ci)!, cust: 1, share: 0 }))
-			: [...(selProv?.city.entries() ?? [])].map(([id, c]) => ({ id, name: title(c.label), amt: c.amt, qty: c.qty, cust: c.cust.size, share: 0 }));
-		const t = list.reduce((s, r) => s + r[measure], 0);
-		for (const r of list) r.share = t ? (r[measure] / t) * 100 : 0;
+		const cities: [string, City][] = selCity ? [[pickCity, selCity]] : [...(selProv?.city.entries() ?? [])];
+		const list: DetailRow[] = cities.flatMap(([ck, c]) =>
+			[...c.sales.entries()].map(([id, s]) => ({ id, ck, kota: title(c.label), customer: data?.customers[s.ci] ?? '-', kat: s.kat, amt: s.amt, qty: s.qty, share: 0 }))
+		);
+		const m = measure;
+		if (m !== 'cust') {
+			const t = list.reduce((s, r) => s + r[m], 0);
+			for (const r of list) r.share = t ? (r[m] / t) * 100 : 0;
+		}
 		return list.filter((r) => r.amt || r.qty);
 	});
+	const jmlKota = $derived(new Set(detailRows.map((r) => r.ck)).size);
 	const detailName = $derived(selCity ? title(selCity.label) : title(pickProv));
 	const detailCols = $derived<Col<DetailRow>[]>([
-		{ key: 'name', label: selCity ? 'Customer' : 'Kota', value: (r) => r.name, class: 'font-medium' },
-		...(selCity ? [] : [{ key: 'cust', label: 'Jml Customer', align: 'right', value: (r) => r.cust, format: num, sum: true, filter: false } satisfies Col<DetailRow>]),
+		...(selCity ? [] : [{ key: 'kota', label: 'Kota', value: (r) => r.kota, class: 'font-medium' } satisfies Col<DetailRow>]),
+		{ key: 'customer', label: 'Nama Customer', value: (r) => r.customer, class: selCity ? 'font-medium' : '' },
+		{ key: 'kat', label: 'Kategori', value: (r) => r.kat },
 		{ key: 'qty', label: 'Qty', align: 'right', value: (r) => r.qty, format: num, sum: true, filter: false },
 		{ key: 'amt', label: 'Rp', align: 'right', value: (r) => r.amt, format: money, sum: true, filter: false },
-		// di daftar customer, isi "Customer" tidak punya porsi (tiap baris = 1 customer)
-		...(selCity && measure === 'cust' ? [] : [{ key: 'share', label: `Porsi ${MEASURES.find((m) => m.key === measure)!.label}`, align: 'right', value: (r) => r.share, format: (v) => `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`, filter: false } satisfies Col<DetailRow>])
+		// isi "Customer" tidak punya porsi (tiap baris = 1 customer di 1 kategori)
+		...(measure === 'cust' ? [] : [{ key: 'share', label: `Porsi ${MEASURES.find((m) => m.key === measure)!.label}`, align: 'right', value: (r) => r.share, format: (v) => `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`, filter: false } satisfies Col<DetailRow>])
 	]);
 
 	/* ---------------- hover ---------------- */
@@ -274,7 +284,7 @@
 					<div class="min-w-0">
 						<p class="font-medium">{selCity ? `Customer di ${detailName}, ${title(pickProv)}` : `Kota di ${detailName}`}</p>
 						<p class="text-xs text-stone-500">
-							{#if !selCity}{num(detailRows.length)} kota ·{' '}{/if}{num((selCity ?? selProv).cust.size)} customer · {num((selCity ?? selProv).qty)} pcs · Rp {money((selCity ?? selProv).amt)}{selCity ? '' : ' · klik kota untuk rincian customer'}
+							{#if !selCity}{num(jmlKota)} kota ·{' '}{/if}{num((selCity ?? selProv).cust.size)} customer · {num((selCity ?? selProv).qty)} pcs · Rp {money((selCity ?? selProv).amt)}{selCity ? '' : ' · klik baris untuk melihat kota itu saja'}
 						</p>
 					</div>
 					<div class="no-print flex gap-1">
@@ -292,12 +302,12 @@
 							selectable={false}
 							smallText
 							rowKey={(r) => r.id}
-							initialSort={{ key: selCity && measure === 'cust' ? 'amt' : measure, dir: -1 }}
-							searchPlaceholder={selCity ? 'Cari customer…' : 'Cari kota…'}
+							initialSort={{ key: measure === 'cust' ? 'amt' : measure, dir: -1 }}
+							searchPlaceholder={selCity ? 'Cari customer / kategori…' : 'Cari kota / customer / kategori…'}
 							exportName="Penjualan {detailName} per {selCity ? 'Customer' : 'Kota'} {location} {year}"
 							empty="Tidak ada penjualan"
 							pageSize={10}
-							onrow={selCity ? undefined : (r) => openCity(r.id)}
+							onrow={selCity ? undefined : (r) => openCity(r.ck)}
 						/>
 					{/key}
 				</div>
@@ -308,5 +318,5 @@
 <p class="no-print mt-2 text-xs text-stone-400">
 	Penjualan setahun (nota JUAL, tanpa nota batal) menurut alamat customer di master customer. Provinsi dari kolom wilayah; bila kosong, dari kota. Kalimantan Utara digabung ke Kalimantan Timur dan
 	provinsi pemekaran Papua ke Papua / Papua Barat (batas lama); yang tidak dikenali masuk "Tanpa provinsi" di daftar.
-	Klik provinsi (di peta atau daftar) untuk penjualan per kota, lalu klik kota untuk penjualan per customer. Batas provinsi: Natural Earth. Data kota: GeoNames (CC BY 4.0).
+	Klik provinsi (di peta atau daftar) untuk penjualan per kota, customer & kategori, lalu klik baris untuk melihat kota itu saja. Batas provinsi: Natural Earth. Data kota: GeoNames (CC BY 4.0).
 </p>
