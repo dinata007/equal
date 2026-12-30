@@ -47,14 +47,14 @@
 	/* tab kategori: '' = semua; kategori yang tidak ada di bulan ini dianggap semua */
 	let katSel = $state('');
 	const kat = $derived(cur?.cats.includes(katSel) ? katSel : '');
-	/** per hari untuk kategori terpilih: [tanggal, masuk qty, masuk nilai, jual qty, jual nilai, stok qty, stok nilai, booking qty, booking nilai] (stok kumulatif dari saldo awal) */
-	const days = $derived.by<[number, number, number, number, number, number, number, number, number][]>(() => {
+	/** per hari untuk kategori terpilih: [tanggal, masuk qty, masuk nilai, jual qty, jual nilai, stok qty, stok nilai, booking qty, booking nilai, input booking qty, input booking nilai] (stok kumulatif dari saldo awal) */
+	const days = $derived.by<number[][]>(() => {
 		if (!cur) return [];
 		const ki = kat ? cur.cats.indexOf(kat) : -1;
 		const n = cur.days;
-		// 10 angka per baris server (lihat stok-bulanan.ts); data lama tanpa booking = 8
+		// 12 angka per baris server (lihat stok-bulanan.ts); data lama tanpa input booking = 10, tanpa booking = 8
 		const stride = cur.stride ?? 8;
-		const agg = Array.from({ length: n + 1 }, () => [0, 0, 0, 0, 0, 0, 0, 0]);
+		const agg = Array.from({ length: n + 1 }, () => Array<number>(10).fill(0));
 		for (let i = 0; i < cur.rows.length; i += stride) {
 			if (ki >= 0 && cur.rows[i] !== ki) continue;
 			const d = cur.rows[i + 1];
@@ -63,11 +63,11 @@
 		}
 		let sq = agg[0][4];
 		let sn = agg[0][5];
-		const out: [number, number, number, number, number, number, number, number, number][] = [];
+		const out: number[][] = [];
 		for (let d = 1; d <= n; d++) {
 			sq += agg[d][4];
 			sn += agg[d][5];
-			out.push([d, agg[d][0], agg[d][1], agg[d][2], agg[d][3], sq, sn, agg[d][6], agg[d][7]]);
+			out.push([d, agg[d][0], agg[d][1], agg[d][2], agg[d][3], sq, sn, agg[d][6], agg[d][7], agg[d][8], agg[d][9]]);
 		}
 		return out;
 	});
@@ -83,11 +83,13 @@
 		{ key: 'masuk', label: 'Barang masuk', color: 'var(--viz-1)', values: days.map((d) => (isQty ? d[1] : d[2])) },
 		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-ink)', values: days.map((d) => (isQty ? d[3] : d[4])) },
 		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)', values: days.map((d) => (isQty ? d[7] : d[8])) },
+		{ key: 'input', label: 'Input booking', color: 'var(--viz-4)', values: days.map((d) => (isQty ? d[9] : d[10])) },
 		...(withStok ? [{ key: 'stok', label: 'Stok akhir hari', color: 'var(--viz-3)', line: true, values: days.map((d) => (isQty ? d[5] : d[6])) }] : [])
 	]);
 	const totalMasuk = $derived(days.reduce((t, d) => t + (isQty ? d[1] : d[2]), 0));
 	const totalJual = $derived(days.reduce((t, d) => t + (isQty ? d[3] : d[4]), 0));
 	const totalBooking = $derived(days.reduce((t, d) => t + (isQty ? d[7] : d[8]), 0));
+	const totalInput = $derived(days.reduce((t, d) => t + (isQty ? d[9] : d[10]), 0));
 	const last = $derived(days.at(-1));
 	const dow = (d: number) => DOW[new Date(year, month - 1, d).getDay()];
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
@@ -171,10 +173,11 @@
 			<span>Masuk sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalMasuk)}</b></span>
 			<span>Jual sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalJual)}</b></span>
 			<span>Booking sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalBooking)}</b></span>
+			<span>Input booking sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalInput)}</b></span>
 			{#if last}<span>Stok akhir {last[0]} {MON[month - 1]} <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(isQty ? last[5] : last[6])}</b></span>{/if}
 		</div>
 		<p class="mt-2 text-[11px] leading-snug text-stone-400">
-			Toko EQUALTREV, {kat ? `kategori ${kat}` : 'semua kategori'}, per tanggal{cur.asOf ? ' s.d. hari ini' : ''}. Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar Transfer & Hutang; Booking = nota JUAL lainnya (booking / tanpa jenis bayar / cash); keduanya tanpa nota batal, online & marketplace tidak termasuk. Stok = saldo awal bulan + terima − retur − jual − booking + retur jual s.d. akhir hari itu. Nilai = qty × harga beli. Tidak ikut filter dashboard.{cur.ready ? '' : ' Saldo awal bulan ini belum ada, jadi stok dihitung dari 0.'}
+			Toko EQUALTREV, {kat ? `kategori ${kat}` : 'semua kategori'}, per tanggal{cur.asOf ? ' s.d. hari ini' : ''}. Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar Transfer & Hutang; Booking = nota JUAL lainnya (booking / tanpa jenis bayar / cash); Input booking = qty semua nota JUAL menurut tanggal barang pertama diinput, termasuk yang sekarang sudah dibayar (jadi bisa sama dengan barang di Jual / Booking, jangan dijumlah); semuanya tanpa nota batal, online & marketplace tidak termasuk. Stok = saldo awal bulan + terima − retur − jual − booking + retur jual s.d. akhir hari itu. Nilai = qty × harga beli. Tidak ikut filter dashboard.{cur.ready ? '' : ' Saldo awal bulan ini belum ada, jadi stok dihitung dari 0.'}
 		</p>
 	{/if}
 </section>
