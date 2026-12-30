@@ -2,7 +2,9 @@
  * Barang masuk, jual & stok toko per hari dalam satu bulan, per kategori (Dashboard). Hanya baca, rumus sama dengan posisi stok
  * Dashboard (stok.ts): stok akhir hari = saldo S_AWAL_TOKO awal bulan + TERIMA − RETUR − JUAL + RETUR JUAL ± KOREKSI s.d. hari itu.
  * Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar TRANSFER / UTANG (HUTANG); Booking = nota JUAL lainnya (kosong / BOOKING / CASH),
- * tanpa nota batal. Stok tetap dikurangi semua nota JUAL (termasuk booking). Nilai = qty × M_PRODUK.hjual (= harga beli di Equal).
+ * tanpa nota batal. Stok tetap dikurangi semua nota JUAL (termasuk booking).
+ * Input booking = qty semua nota JUAL (apa pun jenis bayarnya sekarang) menurut T_TOKO2.tgl = tanggal barang pertama diinput; T_TOKO1.tgl bergeser saat
+ * nota dibayar. Terpisah dari Booking & tidak mempengaruhi stok. Nilai = qty × M_PRODUK.hjual (= harga beli di Equal).
  * Toko EQUALTREV, produk dalam cakupan brand pengguna. Bulan berjalan: s.d. hari ini. Stok kumulatif dihitung di halaman.
  */
 import type { SessionUser } from '#lib/domain/types.ts';
@@ -24,7 +26,7 @@ export interface StokBulananData {
 	cats: string[];
 	/**
 	 * deret datar [indeks kategori, tanggal (0 = saldo awal bulan, 1–31 = mutasi hari itu), masuk qty, masuk nilai, jual qty, jual nilai,
-	 * perubahan stok qty, perubahan stok nilai, booking qty, booking nilai, …] (10 angka per baris; hanya baris yang ada isinya)
+	 * perubahan stok qty, perubahan stok nilai, booking qty, booking nilai, input booking qty, input booking nilai, …] (12 angka per baris; hanya baris yang ada isinya)
 	 */
 	rows: number[];
 	/** jumlah angka per baris `rows` */
@@ -75,25 +77,37 @@ async function run(y: number, m: number, scope: string[] | null): Promise<StokBu
 		  AND g.tipe_trans IN ('TERIMA', 'TERIMA TOKO', 'RETUR', 'RETUR TOKO', 'JUAL', 'KIRIM MP', 'RETUR JUAL', 'RETUR MP', 'KOREKSI PLUS', 'KOREKSI MIN') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
 		GROUP BY DAY(g.tgl), l.produk_id;
 
+		-- input booking per hari per artikel, menurut tanggal input barang (T_TOKO2.tgl)
+		SELECT DAY(l.tgl) d, l.produk_id, SUM(l.qty) qty INTO #ib
+		FROM T_TOKO1 g
+		JOIN T_TOKO2 l ON l.site_id = g.site_id AND l.bukti = g.bukti
+		WHERE l.tgl >= @from AND l.tgl < @to
+		  AND g.toko_id IN ${EQUAL_TOKO_IDS}
+		  AND g.tipe_trans IN ('JUAL', 'KIRIM MP') AND UPPER(ISNULL(g.tipe_bayar, '')) <> 'BATAL'
+		GROUP BY DAY(l.tgl), l.produk_id;
+
 		-- per kategori & hari; d = 0: saldo awal bulan
 		SELECT RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')) kat, x.d,
 		       SUM(x.masuk) masuk_q, SUM(x.masuk * ISNULL(p.hjual, 0)) masuk_n,
 		       SUM(x.jual) jual_q, SUM(x.jual * ISNULL(p.hjual, 0)) jual_n,
 		       SUM(x.net) net_q, SUM(x.net * ISNULL(p.hjual, 0)) net_n,
-		       SUM(x.booking) booking_q, SUM(x.booking * ISNULL(p.hjual, 0)) booking_n
+		       SUM(x.booking) booking_q, SUM(x.booking * ISNULL(p.hjual, 0)) booking_n,
+		       SUM(x.input) input_q, SUM(x.input * ISNULL(p.hjual, 0)) input_n
 		FROM (
-			SELECT d, produk_id, masuk, jual, net, booking FROM #mv
+			SELECT d, produk_id, masuk, jual, net, booking, 0 input FROM #mv
 			UNION ALL
-			SELECT 0, produk_id, 0, 0, qty, 0 FROM #aw
+			SELECT 0, produk_id, 0, 0, qty, 0, 0 FROM #aw
+			UNION ALL
+			SELECT d, produk_id, 0, 0, 0, 0, qty FROM #ib
 		) x
 		JOIN M_PRODUK p ON p.produk_id = x.produk_id
 		LEFT JOIN M_PRODUK_DEPT k ON k.grup_dept = p.grup_dept
 		WHERE ${brand}
 		GROUP BY RTRIM(COALESCE(k.nama, NULLIF(RTRIM(p.grup_dept), ''), '-')), x.d
 		-- nilai ikut dicek: qty bersih 0 bisa bernilai ≠ 0 (artikel masuk & keluar beda harga)
-		HAVING SUM(x.masuk) <> 0 OR SUM(x.jual) <> 0 OR SUM(x.booking) <> 0 OR SUM(x.net) <> 0 OR SUM(x.net * ISNULL(p.hjual, 0)) <> 0;
+		HAVING SUM(x.masuk) <> 0 OR SUM(x.jual) <> 0 OR SUM(x.booking) <> 0 OR SUM(x.input) <> 0 OR SUM(x.net) <> 0 OR SUM(x.net * ISNULL(p.hjual, 0)) <> 0;
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM #aw) THEN 1 ELSE 0 END ready;
-		DROP TABLE #mv; DROP TABLE #aw;`);
+		DROP TABLE #mv; DROP TABLE #aw; DROP TABLE #ib;`);
 	const [recs, readyRows] = r.recordsets as unknown as [Record<string, any>[], { ready: number }[]];
 	// urutan kategori: stok awal + jual terbesar dulu
 	const weight = new Map<string, number>();
@@ -107,9 +121,9 @@ async function run(y: number, m: number, scope: string[] | null): Promise<StokBu
 	for (const x of recs) {
 		const d = Number(x.d);
 		if (d > lastDay) continue;
-		rows.push(index.get(String(x.kat ?? '-').trim() || '-')!, d, +x.masuk_q || 0, Math.round(+x.masuk_n || 0), +x.jual_q || 0, Math.round(+x.jual_n || 0), +x.net_q || 0, Math.round(+x.net_n || 0), +x.booking_q || 0, Math.round(+x.booking_n || 0));
+		rows.push(index.get(String(x.kat ?? '-').trim() || '-')!, d, +x.masuk_q || 0, Math.round(+x.masuk_n || 0), +x.jual_q || 0, Math.round(+x.jual_n || 0), +x.net_q || 0, Math.round(+x.net_n || 0), +x.booking_q || 0, Math.round(+x.booking_n || 0), +x.input_q || 0, Math.round(+x.input_n || 0));
 	}
-	return { year: y, month: m, days: lastDay, asOf, ready: Number(readyRows[0]?.ready) === 1, cats, rows, stride: 10 };
+	return { year: y, month: m, days: lastDay, asOf, ready: Number(readyRows[0]?.ready) === 1, cats, rows, stride: 12 };
 }
 
 export async function stokBulanan(user: SessionUser, year: unknown, month: unknown, fresh: boolean): Promise<StokBulananData> {
