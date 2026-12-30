@@ -1,22 +1,41 @@
 <script lang="ts">
 	/**
-	 * Report Customer: komposisi penjualan setahun per kota customer (grafik bulat, 20 kota terbesar + "Lainnya")
-	 * dan tabel semua kota bentuk pivot (Jan–Des, Total, Porsi). Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
+	 * Report Customer: komposisi penjualan setahun per provinsi customer; provinsi dipilih (di peta atau di kartu ini) → per kota di provinsi itu.
+	 * Grafik bulat (20 terbesar + "Lainnya") dan tabel bentuk pivot (Jan–Des, Total, Porsi). Isi: nilai jual (Rp), qty, atau jumlah customer berbeda yang membeli.
 	 * Klik kota (baris tabel / potongan grafik) → tabel di samping grafik berganti jadi rincian kota itu, dengan tab
 	 * Kategori (awal) / Department / Nama Pendek Dept / Bahan / Warna / Size (data detail Report Customer) / Customer.
-	 * Data pivot yang sama dengan Analisa Penjualan per Customer (toko-report-penjualan.ts); kota dari master customer.
+	 * Data pivot yang sama dengan Analisa Penjualan per Customer (toko-report-penjualan.ts); provinsi & kota = aturan yang sama dengan peta (domain/peta.ts).
 	 */
+	import { untrack } from 'svelte';
+	import { loadGeo, namaWilayah, wilayahCustomer, type PetaData } from '#lib/domain/peta.ts';
 	import { money, num, short } from '#lib/util/format.ts';
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import Donut, { type Slice } from '#lib/components/chart/Donut.svelte';
 	import DataTable from '#lib/components/data/DataTable.svelte';
 	import type { Col } from '#lib/components/data/types.ts';
 
-	let { data, loading, error, year, location }: { data: PivotReport | null; loading: boolean; error: string; year: number; location: string } = $props();
+	let {
+		data,
+		loading,
+		error,
+		year,
+		location,
+		prov = $bindable('')
+	}: { data: PivotReport | null; loading: boolean; error: string; year: number; location: string; prov?: string } = $props();
+
+	let peta = $state<PetaData | null>(null);
+	/** data peta selesai dimuat (atau gagal: provinsi hanya dari master customer) */
+	let ready = $state(false);
+	$effect(() => {
+		loadGeo()
+			.then((g) => (peta = g))
+			.catch(() => {})
+			.finally(() => (ready = true));
+	});
 
 	/** = FACT_SIZE di toko-report-penjualan.ts: [design, customer, bulan, qty, nilai jual, nilai terima] */
 	const STRIDE = 6;
-	/** kota bernama di grafik; sisanya digabung "Lainnya" */
+	/** provinsi / kota bernama di grafik; sisanya digabung "Lainnya" */
 	const TOP = 20;
 	/**
 	 * warna kota ke-i: 5 warna palet bergiliran (potongan bersebelahan selalu beda warna),
@@ -39,14 +58,49 @@
 	let measure = $state<Measure>('amt');
 	let selected = $state('');
 
+	/** provinsi & nama kota per customer; nama kota = ejaan dengan penjualan terbesar di provinsi itu */
+	const places = $derived.by(() => {
+		const out: { pk: string; kota: string }[] = [];
+		if (!data || !ready) return out;
+		const kotas = data.kotas ?? [];
+		const provs = data.provs ?? [];
+		const memo = new Map<number, { pk: string; id: string; raw: string }>();
+		const ejaan = new Map<string, Map<string, number>>();
+		for (let i = 0; i < data.facts.length; i += STRIDE) {
+			const ci = data.facts[i + 1];
+			let w = memo.get(ci);
+			if (!w) {
+				const { pk, ck, raw } = wilayahCustomer(kotas[ci], provs[ci], peta);
+				memo.set(ci, (w = { pk, id: `${pk}|${ck}`, raw }));
+			}
+			let e = ejaan.get(w.id);
+			if (!e) ejaan.set(w.id, (e = new Map()));
+			e.set(w.raw, (e.get(w.raw) ?? 0) + data.facts[i + 4]);
+		}
+		const label = new Map([...ejaan].map(([id, e]) => [id, [...e].sort((a, b) => b[1] - a[1])[0][0]]));
+		for (const [ci, w] of memo) out[ci] = { pk: w.pk, kota: label.get(w.id)! };
+		return out;
+	});
+	/** provinsi terpilih; yang tidak ada lagi (mis. ganti tahun) dianggap tidak dipilih */
+	const selProv = $derived(prov && places.some((p) => p?.pk === prov) ? prov : '');
+	const unit = $derived(selProv ? 'kota' : 'provinsi');
+	const Unit = $derived(selProv ? 'Kota' : 'Provinsi');
+	/** kelompok customer: provinsi, atau kota bila provinsi dipilih; undefined = di luar provinsi terpilih */
+	const groupOf = (ci: number): string | undefined => {
+		const p = places[ci];
+		return !p ? undefined : !selProv ? p.pk : p.pk === selProv ? p.kota : undefined;
+	};
+	const nameOf = (k: string) => (selProv ? k : namaWilayah(k));
+
+	/** satu baris = satu provinsi / kota (`kota` = kunci kelompok, lihat groupOf) */
 	type Row = { id: string; kota: string; amt: number; qty: number; cust: number; share: number };
 	const rows = $derived.by<Row[]>(() => {
 		if (!data) return [];
-		const kotas = data.kotas ?? [];
 		const m = new Map<string, { amt: number; qty: number; cust: Set<number> }>();
 		for (let i = 0; i < data.facts.length; i += STRIDE) {
 			const ci = data.facts[i + 1];
-			const kota = kotas[ci] ?? 'Tanpa kota';
+			const kota = groupOf(ci);
+			if (kota === undefined) continue;
 			let r = m.get(kota);
 			if (!r) m.set(kota, (r = { amt: 0, qty: 0, cust: new Set() }));
 			r.qty += data.facts[i + 3];
@@ -84,14 +138,14 @@
 		return list;
 	};
 
-	/** tabel kota bentuk pivot */
+	/** tabel provinsi / kota bentuk pivot */
 	type KotaRow = PivotRow & { kota: string };
 	const kotaRows = $derived.by<KotaRow[]>(() => {
 		if (!data) return [];
-		const kotas = data.kotas ?? [];
 		const m = new Map<string, Acc>();
 		for (let i = 0; i < data.facts.length; i += STRIDE) {
-			const kota = kotas[data.facts[i + 1]] ?? 'Tanpa kota';
+			const kota = groupOf(data.facts[i + 1]);
+			if (kota === undefined) continue;
 			let a = m.get(kota);
 			if (!a) m.set(kota, (a = newAcc()));
 			addFact(a, i);
@@ -102,19 +156,31 @@
 
 	const topKeys = $derived(new Set(rows.slice(0, TOP).map((r) => r.kota)));
 	const slices = $derived.by<Slice[]>(() => {
-		const out: Slice[] = rows.slice(0, TOP).map((r, i) => ({ key: r.kota, label: r.kota, value: r[measure], color: colorOf(i) }));
+		const out: Slice[] = rows.slice(0, TOP).map((r, i) => ({ key: r.kota, label: nameOf(r.kota), value: r[measure], color: colorOf(i) }));
 		const rest = rows.slice(TOP);
-		if (rest.length) out.push({ key: OTHER, label: `Lainnya (${num(rest.length)} kota)`, value: rest.reduce((t, r) => t + r[measure], 0), color: 'var(--viz-muted)' });
+		if (rest.length) out.push({ key: OTHER, label: `Lainnya (${num(rest.length)} ${unit})`, value: rest.reduce((t, r) => t + r[measure], 0), color: 'var(--viz-muted)' });
 		return out;
 	});
 	/** klik segmen / legenda: tabel hanya kota itu (atau kota-kota di "Lainnya"); klik lagi untuk semua */
 	const shown = $derived(!selected ? kotaRows : selected === OTHER ? kotaRows.filter((r) => !topKeys.has(r.kota)) : kotaRows.filter((r) => r.kota === selected));
-	const selectedLabel = $derived(selected === OTHER ? 'kota lainnya' : selected);
+	const selectedLabel = $derived(selected === OTHER ? `${unit} lainnya` : nameOf(selected));
 
 	/* ---------------- rincian satu kota per department ---------------- */
 	let detailKota = $state('');
-	/** tabel berganti jadi rincian kota (grafik ikut menandai kota itu) */
+	let cardEl = $state<HTMLElement>();
+	/** ganti provinsi dari kartu ini; peta di atas ikut berubah tinggi → jaga kartu tetap terlihat */
+	function setProv(p: string) {
+		prov = p;
+		requestAnimationFrame(() => cardEl?.scrollIntoView({ block: 'start' }));
+	}
+	// provinsi diganti (dari peta / kartu ini) → mulai lagi dari daftar kota / provinsi
+	$effect.pre(() => {
+		void prov;
+		untrack(closeDetail);
+	});
+	/** klik provinsi → daftar kotanya; klik kota → tabel berganti jadi rincian kota itu (grafik ikut menandai) */
 	function openDetail(kota: string) {
+		if (!selProv) return setProv(kota);
 		// setiap buka kota mulai dari rincian per Kategori
 		if (detailKota !== kota) detailSel = ['kat'];
 		detailKota = kota;
@@ -125,7 +191,7 @@
 		selected = '';
 	}
 	/** kota yang dirinci tidak ada lagi (mis. ganti tahun) → kembali ke daftar kota */
-	const detailOpen = $derived(!!detailKota && rows.some((r) => r.kota === detailKota));
+	const detailOpen = $derived(!!selProv && !!detailKota && rows.some((r) => r.kota === detailKota));
 	/** tab rincian kota; withKat = dirangkum per kategori juga (nama department / nama pendek bisa sama di kategori lain) */
 	const DETAIL_TABS = [
 		{ key: 'kat', label: 'Kategori', idx: 0, withKat: false },
@@ -160,12 +226,11 @@
 	type DeptRow = PivotRow & { vals: string[] };
 	const deptRows = $derived.by<DeptRow[]>(() => {
 		if (!data || !detailOpen) return [];
-		const kotas = data.kotas ?? [];
 		const tabs = dimTabs;
 		const m = new Map<string, { vals: string[]; a: Acc }>();
 		for (let i = 0; i < data.facts.length; i += STRIDE) {
 			const ci = data.facts[i + 1];
-			if ((kotas[ci] ?? 'Tanpa kota') !== detailKota) continue;
+			if (groupOf(ci) !== detailKota) continue;
 			const design = data.designs[data.facts[i]] as string[] | undefined;
 			// nilai tiap tab aktif: atribut design (kategori / department / nama pendek / bahan / warna / size) atau nama customer
 			const vals = tabs.map((t) => {
@@ -194,7 +259,7 @@
 			{ key: 'share', label: 'Porsi', align: 'right', value: (r) => r.share, format: pct, filter: false }
 		];
 	}
-	const columns = $derived<Col<KotaRow>[]>([{ key: 'kota', label: 'Kota', value: (r) => r.kota, class: 'font-medium' }, ...pivotCols<KotaRow>()]);
+	const columns = $derived<Col<KotaRow>[]>([{ key: 'kota', label: Unit, value: (r) => nameOf(r.kota), class: 'font-medium' }, ...pivotCols<KotaRow>()]);
 	const deptColumns = $derived<Col<DeptRow>[]>([
 		...dimTabs.map((t, i): Col<DeptRow> => ({ key: `d_${t.key}`, label: t.label, value: (r) => r.vals[i], class: i === dimTabs.length - 1 ? 'font-medium' : 'text-stone-600 dark:text-stone-300' })),
 		...pivotCols<DeptRow>()
@@ -202,15 +267,16 @@
 	const segCls = (on: boolean) => `h-8 rounded-[10px] px-3 text-sm font-medium transition ${on ? 'bg-white text-stone-900 shadow-xs dark:bg-stone-950 dark:text-stone-100' : 'text-stone-500 hover:text-stone-800 dark:hover:text-stone-200'}`;
 </script>
 
-<section class="card overflow-clip">
+<section class="card scroll-mt-4 overflow-clip" bind:this={cardEl}>
 	<div class="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-3 dark:border-stone-800">
 		<div>
-			<h2 class="font-semibold">Penjualan per Kota</h2>
-			<p class="text-xs text-stone-500">{location} · Tahun {year} · {num(rows.length)} kota</p>
+			<h2 class="font-semibold">Penjualan per {Unit}{selProv ? ` · ${namaWilayah(selProv)}` : ''}</h2>
+			<p class="text-xs text-stone-500">{location} · Tahun {year} · {num(rows.length)} {unit} · {selProv ? 'klik kota untuk detail per kategori' : 'klik provinsi (di sini atau di peta) untuk penjualan per kota'}</p>
 		</div>
-		<div class="no-print flex items-center gap-2">
+		<div class="no-print flex flex-wrap items-center gap-2">
+			{#if selProv}<button type="button" class="btn btn-ghost btn-sm" onclick={() => setProv('')}>← Semua provinsi</button>{/if}
 			<span class="text-xs text-stone-500">Isi:</span>
-			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Isi grafik kota">
+			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Isi grafik {unit}">
 				{#each MEASURES as m (m.key)}
 					<button type="button" class={segCls(measure === m.key)} aria-pressed={measure === m.key} onclick={() => (measure = m.key)}>{m.label}</button>
 				{/each}
@@ -220,8 +286,8 @@
 
 	{#if error}
 		<div class="p-4 text-sm text-rose-600">{error}</div>
-	{:else if loading && !data}
-		<div class="p-8 text-center text-sm text-stone-500">Memuat penjualan per kota…</div>
+	{:else if (loading && !data) || (data && !ready)}
+		<div class="p-8 text-center text-sm text-stone-500">Memuat penjualan per provinsi…</div>
 	{:else if !rows.length}
 		<div class="p-8 text-center text-sm text-stone-400">Tidak ada penjualan pada tahun {year}</div>
 	{:else}
@@ -229,7 +295,7 @@
 		<div class="grid gap-4 p-4">
 			<div>
 				<Donut items={slices} {fmt} columns={2} centerLabel={MEASURES.find((x) => x.key === measure)?.center ?? ''} {selected} onselect={(k) => {
-						// potongan kota: rincian kota itu (klik lagi = kembali); "Lainnya": tabel kota-kota kecil
+						// potongan provinsi: kota-kotanya; potongan kota: rincian kota itu (klik lagi = kembali); "Lainnya": tabel yang kecil-kecil
 						if (selected === k) closeDetail();
 						else if (k === OTHER) ((detailKota = ''), (selected = OTHER));
 						else openDetail(k);
@@ -276,7 +342,7 @@
 								rowKey={(r) => r.id}
 								initialSort={{ key: 'total', dir: -1 }}
 								searchPlaceholder="Cari {dimTabs.map((t) => t.label.toLowerCase()).join(', ')}…"
-								exportName="Penjualan {detailKota} per {tabLabel} {location} {year}"
+								exportName="Penjualan {detailKota} {namaWilayah(selProv)} per {tabLabel} {location} {year}"
 								empty="Tidak ada penjualan"
 								pageSize={10}
 							/>
@@ -287,13 +353,13 @@
 					{#if selected}
 						<p class="mb-2 flex items-center justify-between gap-2 text-xs text-stone-500">
 							<span>Menampilkan <b class="font-medium text-stone-700 dark:text-stone-200">{selectedLabel}</b></span>
-							<button type="button" class="btn btn-ghost btn-sm" onclick={closeDetail}>Semua kota</button>
+							<button type="button" class="btn btn-ghost btn-sm" onclick={closeDetail}>Semua {unit}</button>
 						</p>
 					{/if}
 					<div class="overflow-clip rounded-xl border border-stone-100 dark:border-stone-800">
-						{#key measure}
+						{#key `${selProv}|${measure}`}
 							<DataTable
-								id="report-customer:kota-pivot"
+								id="report-customer:{selProv ? 'kota' : 'prov'}-pivot"
 								rows={shown}
 								{columns}
 								freeze={1}
@@ -301,9 +367,9 @@
 								smallText
 								rowKey={(r) => r.id}
 								initialSort={{ key: 'total', dir: -1 }}
-								searchPlaceholder="Cari kota…"
-								exportName="Penjualan per Kota {location} {year}"
-								empty="Tidak ada kota"
+								searchPlaceholder="Cari {unit}…"
+								exportName="Penjualan per {Unit} {selProv ? `${namaWilayah(selProv)} ` : ''}{location} {year}"
+								empty="Tidak ada {unit}"
 								pageSize={10}
 								onrow={(r) => openDetail(r.kota)}
 							/>
@@ -317,6 +383,6 @@
 </section>
 
 <p class="no-print mt-2 text-xs text-stone-400">
-	Porsi penjualan setahun per kota customer (nota JUAL, tanpa nota batal); Rp = qty × harga − diskon per baris, Customer = jumlah customer berbeda yang membeli. Grafik menampilkan {TOP} kota terbesar, sisanya digabung
-	"Lainnya"; klik potongan grafik untuk menampilkan kota itu saja di tabel. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna, size atau customer lewat tab (boleh lebih dari satu, digabung seperti baris pivot); Tabel berbentuk pivot per bulan Jan–Des; isi Customer = jumlah customer berbeda yang membeli (per bulan & setahun dihitung sendiri, tidak dijumlah). Tombol "Semua kota" untuk kembali. Kota dari master customer; customer tanpa kota masuk "Tanpa kota".
+	Porsi penjualan setahun per provinsi customer, atau per kota bila provinsi dipilih di peta atau di kartu ini (nota JUAL, tanpa nota batal); Rp = qty × harga − diskon per baris, Customer = jumlah customer berbeda yang membeli. Grafik menampilkan {TOP} provinsi / kota terbesar, sisanya digabung
+	"Lainnya". Klik provinsi untuk melihat kota-kotanya. Klik kota (baris tabel atau potongan grafik) untuk mengganti tabel jadi rincian penjualan kota itu per kategori, lalu per department, nama pendek dept, bahan, warna, size atau customer lewat tab (boleh lebih dari satu, digabung seperti baris pivot); Tabel berbentuk pivot per bulan Jan–Des; isi Customer = jumlah customer berbeda yang membeli (per bulan & setahun dihitung sendiri, tidak dijumlah). Tombol "Semua kota" / "Semua provinsi" untuk kembali. Provinsi & kota dari master customer dengan aturan yang sama dengan peta; yang tidak dikenali masuk "Tanpa provinsi" / "Tanpa kota".
 </p>
