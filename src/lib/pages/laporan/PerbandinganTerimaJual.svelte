@@ -247,8 +247,8 @@
 				</div>
 			{/if}
 
-			<!-- selalu bersebelahan; di layar sempit (HP) digeser ke samping -->
-			<div class="grid grid-cols-[repeat(2,minmax(280px,1fr))] gap-4 overflow-x-auto lg:gap-6">
+			<!-- ikut lebar kartu: muat dua grafik (≥ 340px per grafik, laptop) → berdampingan; sempit (HP) → atas-bawah -->
+			<div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))] gap-x-6 gap-y-5">
 				{#each panels as p (p.key)}
 					<div class="min-w-0">
 						<div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
