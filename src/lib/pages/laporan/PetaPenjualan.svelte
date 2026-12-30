@@ -1,10 +1,3 @@
-<script lang="ts" module>
-	import type { PetaData } from '#lib/domain/peta.ts';
-	/** data peta dimuat sekali per sesi (±180 KB, ikut cache service worker) */
-	let geo: Promise<PetaData> | null = null;
-	const loadGeo = () => (geo ??= fetch('/geo/indonesia.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error('Peta gagal dimuat')))));
-</script>
-
 <script lang="ts">
 	/**
 	 * Report Customer: peta Indonesia penjualan setahun per provinsi (satu warna, makin gelap makin besar).
@@ -12,7 +5,8 @@
 	 * Provinsi customer = kolom wilayah master customer; bila kosong / tidak dikenali, dari kota (nama provinsi di kolom kota,
 	 * atau provinsi kota itu di data peta). Yang tetap tidak dikenali masuk "Tanpa provinsi" di daftar.
 	 */
-	import { kotaKey, provKey } from '#lib/domain/peta.ts';
+	import { untrack } from 'svelte';
+	import { loadGeo, namaWilayah as title, NO_PROV, wilayahCustomer, type PetaData } from '#lib/domain/peta.ts';
 	import type { PivotReport } from '#lib/server/toko-report-penjualan.ts';
 	import { money, num, short } from '#lib/util/format.ts';
 	import DataTable from '#lib/components/data/DataTable.svelte';
@@ -23,8 +17,17 @@
 		loading,
 		error,
 		year,
-		location
-	}: { data: PivotReport | null; loading: boolean; error: string; year: number; location: string } = $props();
+		location,
+		prov: pickProv = $bindable('')
+	}: {
+		data: PivotReport | null;
+		loading: boolean;
+		error: string;
+		year: number;
+		location: string;
+		/** provinsi terpilih, dipakai bersama kartu Penjualan per Provinsi di bawah peta */
+		prov?: string;
+	} = $props();
 
 	/** = FACT_SIZE di toko-report-penjualan.ts: [design, customer, bulan, qty, nilai jual, nilai terima] */
 	const STRIDE = 6;
@@ -57,9 +60,6 @@
 		a.amt += amt;
 		a.cust.add(ci);
 	};
-	/** kunci customer yang provinsinya tidak dikenali */
-	const NO_PROV = 'Tanpa provinsi';
-	const NO_KOTA = 'Tanpa kota';
 
 	/** rangkuman provinsi → kota → customer per kategori (tiap customer hanya di satu kota) */
 	const agg = $derived.by(() => {
@@ -75,9 +75,7 @@
 			const amt = data.facts[i + 4];
 			let m = memo.get(ci);
 			if (!m) {
-				const raw = (kotas[ci] ?? '').trim() || NO_KOTA;
-				const ck = raw === NO_KOTA ? NO_KOTA : kotaKey(raw) || raw.toUpperCase();
-				const pk = provKey(provs[ci] === 'Tanpa propinsi' ? '' : provs[ci]) || (raw === NO_KOTA ? '' : provKey(raw)) || peta.kota[ck]?.[2] || NO_PROV;
+				const { pk, ck, raw } = wilayahCustomer(kotas[ci], provs[ci], peta);
 				let p = prov.get(pk);
 				if (!p) prov.set(pk, (p = { amt: 0, qty: 0, cust: new Set(), city: new Map() }));
 				let c = p.city.get(ck);
@@ -112,11 +110,14 @@
 	const provList = $derived([...agg.prov.entries()].map(([k, a]) => ({ k, v: val(a) })).filter((p) => p.v > 0).sort((a, b) => b.v - a.v));
 	const jmlProv = $derived(provList.filter((p) => p.k !== NO_PROV).length);
 	const pct = (v: number) => (total ? `${((v / total) * 100).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%` : '–');
-	const title = (s: string) => (s === NO_PROV || s === NO_KOTA ? s : s.toLowerCase().replace(/(^|[\s-])\S/g, (m) => m.toUpperCase()));
 
 	/* ---------------- rincian: provinsi → kota → customer ---------------- */
-	let pickProv = $state('');
 	let pickCity = $state('');
+	// provinsi diganti (juga dari kartu di bawah) → kota yang dibuka tidak berlaku lagi
+	$effect.pre(() => {
+		void pickProv;
+		untrack(() => (pickCity = ''));
+	});
 	let detailEl = $state<HTMLElement>();
 	/** pilihan yang tidak ada lagi (mis. ganti tahun) dianggap tidak dipilih */
 	const selProv = $derived(pickProv ? agg.prov.get(pickProv) : undefined);
