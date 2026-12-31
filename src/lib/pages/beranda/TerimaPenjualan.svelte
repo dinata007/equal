@@ -4,7 +4,7 @@
 	 * sebelumnya (bulan ini → bulan lalu s.d. tanggal yang sama; garis putus-putus). Penjualan dari data Dashboard (ikut semua filter);
 	 * terima dari /api/terima (nota TERIMA toko, sama dengan Barang masuk di kartu Masuk, Jual & Stok; ikut filter kategori saja).
 	 */
-	import MultiLine, { type LineSeries } from '#lib/components/chart/MultiLine.svelte';
+	import MultiLine, { type LineSeries, type TipRow } from '#lib/components/chart/MultiLine.svelte';
 	import Delta from '#lib/components/chart/Delta.svelte';
 	import { ApiError } from '#lib/util/api.ts';
 	import { money, num, short } from '#lib/util/format.ts';
@@ -79,18 +79,33 @@
 	const series = $derived<LineSeries[]>([
 		...(cur
 			? [
-					{ key: 'terima', label: 'Terima', color: 'var(--viz-1)', values: terimaOf(buckets) },
-					...(compare ? [{ key: 'terima0', label: `Terima ${lastName}`, color: 'var(--viz-1)', dash: true, values: terimaOf(prevBuckets).slice(0, buckets.length) }] : [])
+					{ key: 'terima', label: 'Terima', color: 'var(--viz-3)', values: terimaOf(buckets) },
+					...(compare ? [{ key: 'terima0', label: `Terima ${lastName}`, color: 'var(--viz-3)', dash: true, values: terimaOf(prevBuckets).slice(0, buckets.length) }] : [])
 				]
 			: []),
-		{ key: 'jual', label: 'Penjualan', color: 'var(--viz-2)', values: salesOf(sales) },
-		...(compare ? [{ key: 'jual0', label: `Penjualan ${lastName}`, color: 'var(--viz-2)', dash: true, values: salesOf(prevSales).slice(0, buckets.length) }] : [])
+		{ key: 'jual', label: 'Penjualan', color: 'var(--viz-1)', values: salesOf(sales) },
+		...(compare ? [{ key: 'jual0', label: `Penjualan ${lastName}`, color: 'var(--viz-1)', dash: true, values: salesOf(prevSales).slice(0, buckets.length) }] : [])
 	]);
+	/** selisih = terima − penjualan per titik di keterangan kursor: minus merah, plus biru */
+	const selisihColor = (v: number) => (v < 0 ? 'var(--viz-red)' : v > 0 ? 'var(--viz-1)' : 'var(--viz-ink)');
+	const minus = (a: number[], b: number[]) => a.map((v, i) => (b[i] === undefined ? undefined : v - b[i]));
+	const tipRows = $derived<TipRow[]>(
+		cur
+			? [
+					{ label: 'Selisih', color: selisihColor, values: minus(terimaOf(buckets), salesOf(sales)) },
+					...(compare ? [{ label: `Selisih ${lastName}`, color: selisihColor, values: minus(terimaOf(prevBuckets), salesOf(prevSales)) }] : [])
+				]
+			: []
+	);
 	const sum = (a: number[]) => a.reduce((t, v) => t + v, 0);
-	const totals = $derived([
-		...(cur ? [{ label: 'Terima', now: sum(terimaOf(buckets)), before: sum(terimaOf(prevBuckets)) }] : []),
-		{ label: 'Penjualan', now: sum(salesOf(sales)), before: sum(salesOf(prevSales)) }
-	]);
+	const totals = $derived.by(() => {
+		const jual = { label: 'Penjualan', color: 'var(--viz-1)', now: sum(salesOf(sales)), before: sum(salesOf(prevSales)), delta: true };
+		if (!cur) return [jual];
+		const masuk = { label: 'Terima', color: 'var(--viz-3)', now: sum(terimaOf(buckets)), before: sum(terimaOf(prevBuckets)), delta: true };
+		/** selisih = terima − penjualan: minus merah, selain itu hitam; tanpa persen (bisa minus) */
+		const now = masuk.now - jual.now;
+		return [masuk, jual, { label: 'Selisih', color: now < 0 ? 'var(--viz-red)' : 'var(--viz-ink)', now, before: masuk.before - jual.before, delta: false }];
+	});
 
 	const dShort = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
 	const dLong = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -121,20 +136,20 @@
 			</div>
 		</div>
 	</div>
-	<MultiLine {series} {labels} {titles} {fmt} height={260} allLabels={daily} showTotal={false} ariaLabel="{showTerima ? 'Terima dan penjualan' : 'Penjualan'} {periodText}{compare ? ` dibanding ${prevPeriodText}` : ''}" />
+	<MultiLine {series} {tipRows} {labels} {titles} {fmt} height={260} allLabels={daily} showTotal={false} ariaLabel="{showTerima ? 'Terima dan penjualan' : 'Penjualan'} {periodText}{compare ? ` dibanding ${prevPeriodText}` : ''}" />
 	<div class="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-stone-800">
 		{#each totals as t (t.label)}
 			<span class="inline-flex flex-wrap items-center gap-x-1.5">
-				{t.label} <b class="font-semibold text-stone-800 dark:text-stone-200" title={full(t.now)}>{fmt(t.now)}</b>
+				<span class="font-medium" style="color:{t.color}">{t.label}</span> <b class="font-semibold" style="color:{t.color}" title={full(t.now)}>{fmt(t.now)}</b>
 				{#if compare}
 					<span title={full(t.before)}>vs {fmt(t.before)}</span>
-					<Delta value={pctChange(t.now, t.before)} size="xs" />
+					{#if t.delta}<Delta value={pctChange(t.now, t.before)} size="xs" />{/if}
 				{/if}
 			</span>
 		{/each}
 		{#if error}<span class="text-rose-600 dark:text-rose-400">{error}</span>{:else if showTerima && !cur}<span>Memuat data terima…</span>{/if}
 	</div>
 	<p class="mt-2 text-[11px] leading-snug text-stone-400">
-		Tiap titik = {daily ? 'satu hari' : 'satu minggu'}{compare ? `; garis putus-putus = ${prevPeriodText} (${lastName})` : ''}. {#if showTerima}Terima = nota TERIMA toko, Rp = qty × harga beli{filtered ? '; tidak ikut filter customer & jenis bayar' : ''}.{' '}{/if}Penjualan = nota jual termasuk booking, Rp = qty × harga jual − diskon; retur tidak mengurangi.
+		Tiap titik = {daily ? 'satu hari' : 'satu minggu'}{compare ? `; garis putus-putus = ${prevPeriodText} (${lastName})` : ''}. {#if showTerima}Terima = nota TERIMA toko, Rp = qty × harga beli{filtered ? '; tidak ikut filter customer & jenis bayar' : ''}.{' '}{/if}Penjualan = nota jual termasuk booking, Rp = qty × harga jual − diskon; retur tidak mengurangi.{#if showTerima}{' '}Selisih = terima − penjualan.{/if}
 	</p>
 </section>

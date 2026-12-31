@@ -9,6 +9,12 @@
 		/** garis putus-putus (mis. periode pembanding); `values` boleh lebih pendek dari jumlah titik */
 		dash?: boolean;
 	}
+	/** baris keterangan tambahan di tooltip (tanpa garis di grafik), mis. selisih dua seri */
+	export interface TipRow {
+		label: string;
+		values: (number | undefined)[];
+		color: (v: number) => string;
+	}
 	export type ChartKind = 'line' | 'bar';
 </script>
 
@@ -31,7 +37,8 @@
 		ariaLabel,
 		allLabels = false,
 		showTotal = true,
-		kind = 'line'
+		kind = 'line',
+		tipRows = []
 	}: {
 		series: LineSeries[];
 		/** label sumbu X per titik */
@@ -46,6 +53,8 @@
 		/** baris Total di tooltip (matikan bila seri tidak bisa dijumlah) */
 		showTotal?: boolean;
 		kind?: ChartKind;
+		/** ditampilkan di bawah semua seri */
+		tipRows?: TipRow[];
 	} = $props();
 
 	/** lebar area terlihat; dengan allLabels grafik bisa lebih lebar (digeser) */
@@ -164,6 +173,14 @@
 						<span class="w-3 shrink-0 border-t-2 {s.dash ? 'border-dashed' : ''}" style="border-color:{s.color}"></span>
 						<span class="min-w-0 flex-1 truncate text-stone-500">{s.label}</span>
 						<span class="font-semibold tabular-nums">{v === undefined ? '—' : fmt(v)}</span>
+					</li>
+				{/each}
+				{#each tipRows as r (r.label)}
+					{@const v = r.values[hover]}
+					<li class="flex items-center gap-2">
+						<span class="w-3 shrink-0"></span>
+						<span class="min-w-0 flex-1 truncate text-stone-500">{r.label}</span>
+						<span class="font-semibold tabular-nums" style={v === undefined ? '' : `color:${r.color(v)}`}>{v === undefined ? '—' : fmt(v)}</span>
 					</li>
 				{/each}
 			</ul>
