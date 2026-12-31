@@ -4,12 +4,12 @@
 	import KategoriSheet from '#lib/pages/beranda/KategoriSheet.svelte';
 	import RekapHutangCustomer from '#lib/pages/beranda/RekapHutangCustomer.svelte';
 	import MasukJualStok from '#lib/pages/beranda/MasukJualStok.svelte';
+	import TerimaPenjualan from '#lib/pages/beranda/TerimaPenjualan.svelte';
 	import PersiapanProduksi from '#lib/pages/beranda/PersiapanProduksi.svelte';
 	import { loadProduksi } from '#lib/pages/beranda/produksi.ts';
 	import type { ProduksiData } from '#lib/server/produksi.ts';
 	import StokKategoriSheet from '#lib/pages/beranda/StokKategoriSheet.svelte';
 	import { MAX_DAYS, MIN_DATE, buckets, loadSales, pctChange, payOptions, stats, type Sales } from '#lib/pages/beranda/penjualan.ts';
-	import { loadPurchases, type Purchases } from '#lib/pages/beranda/pembelian.ts';
 	import { loadStock, type Stock } from '#lib/pages/beranda/stok.ts';
 	import { auth } from '#lib/state/auth.svelte.ts';
 	import { ApiError, api } from '#lib/util/api.ts';
@@ -25,7 +25,6 @@
 	import Donut, { type Slice } from '#lib/components/chart/Donut.svelte';
 	import Heatmap from '#lib/components/chart/Heatmap.svelte';
 	import Sparkline from '#lib/components/chart/Sparkline.svelte';
-	import TrendChart, { type TrendPoint } from '#lib/components/chart/TrendChart.svelte';
 
 	const T = today();
 	const hour = new Date().getHours();
@@ -135,42 +134,11 @@
 		return { mtd, last, projected, pct: last ? (projected / last) * 100 : null, progress: last ? Math.min(100, (mtd / last) * 100) : 0 };
 	});
 
-	/* ---------------- tren ---------------- */
-	type Metric = 'sales' | 'trx';
-	let metric = $state<Metric>('sales');
-	const METRICS: { key: Metric; label: string }[] = [
-		{ key: 'sales', label: 'Penjualan' },
-		{ key: 'trx', label: 'Transaksi' }
-	];
 	const dShort = new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' });
 	const dLong = new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 	const dt = (s: string) => new Date(s + 'T00:00:00');
-	/* pembanding: periode sebelumnya, atau pembelian (penerimaan barang gudang) pada periode yang sama */
-	let compare = $state<'prev' | 'beli'>('prev');
-	let purchases = $state<Purchases | null>(null);
-	let purchError = $state('');
-	$effect(() => {
-		if (compare !== 'beli' || !showStock) return;
-		const [f, t] = [per.from, per.to];
-		purchError = '';
-		loadPurchases(f, t)
-			.then((p) => (per.from === f && per.to === t ? (purchases = p) : null))
-			.catch((e) => (purchError = e instanceof ApiError ? e.message : 'Data pembelian gagal dimuat'));
-	});
-	const vsBeli = $derived(compare === 'beli' && showStock);
-	const purchaseSeries = $derived(purchases && purchases.from === per.from && purchases.to === per.to ? bs.map((b) => purchases!.sum(b.from, b.to, category)) : null);
-	const trend = $derived<TrendPoint[]>(
-		bs.map((b, i) => ({
-			label: dShort.format(dt(b.from)),
-			title: per.size === 1 ? dLong.format(dt(b.from)) : `${dShort.format(dt(b.from))} – ${dShort.format(dt(b.to))}`,
-			cur: series[i][vsBeli ? 'sales' : metric],
-			prev: vsBeli ? (purchaseSeries ? purchaseSeries[i] : null) : prevSeries[i] ? prevSeries[i][metric] : null
-		}))
-	);
 	/** label titik grafik kecil kartu KPI: tanggal (harian) atau awal minggu */
 	const sparkLabels = $derived(bs.map((b) => (per.size === 1 ? dShort.format(dt(b.from)) : `${dShort.format(dt(b.from))} – ${dShort.format(dt(b.to))}`)));
-	const metricFmt = $derived(metric === 'trx' && !vsBeli ? (v: number) => num(Math.round(v)) + ' trx' : short);
-	const purchaseTotal = $derived(purchaseSeries?.reduce((t, v) => t + v, 0) ?? 0);
 
 	/* ---------------- kategori (sumber filter kategori: tetap tampil semua kategori) ---------------- */
 	let catMeasure = $state<'amount' | 'qty'>('amount');
@@ -1076,52 +1044,21 @@
 	{/if}
 
 	<div class="mb-4 grid gap-4 xl:grid-cols-12">
-		<!-- tren -->
-		<section class="card min-w-0 p-4 sm:p-5 xl:col-span-8">
-			<div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-				<div>
-					<h2 class="font-medium">{vsBeli ? 'Penjualan vs Pembelian' : `Tren ${METRICS.find((m) => m.key === metric)?.label}`}</h2>
-					<div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-stone-500">
-						<span class="inline-flex items-center gap-1.5"><span class="h-0.5 w-4 rounded-full" style="background:var(--viz-1)"></span>{vsBeli ? 'Penjualan' : periodText}</span>
-						<span class="inline-flex items-center gap-1.5"><span class="h-0.5 w-4 rounded-full" style="background:{vsBeli ? 'var(--viz-2)' : 'var(--viz-muted)'}"></span>{vsBeli ? 'Pembelian (penerimaan barang)' : prevPeriodText}</span>
-					</div>
-				</div>
-				<div class="flex flex-wrap items-center gap-2">
-					{#if showStock}{@render seg([{ key: 'prev', label: 'vs Periode lalu' }, { key: 'beli', label: 'vs Pembelian' }], compare, (k) => (compare = k), 'Pembanding tren')}{/if}
-					{#if !vsBeli}{@render seg(METRICS, metric, (k) => (metric = k), 'Ukuran tren')}{/if}
-				</div>
-			</div>
-			<TrendChart
-				points={trend}
-				fmt={metricFmt}
-				curLabel={vsBeli ? 'Penjualan' : 'Periode ini'}
-				prevLabel={vsBeli ? 'Pembelian' : per.prevLabel}
-				prevColor={vsBeli ? 'var(--viz-2)' : 'var(--viz-muted)'}
-				delta={!vsBeli}
-				ariaLabel="{vsBeli ? 'Penjualan vs pembelian' : `Tren ${METRICS.find((m) => m.key === metric)?.label}`} {periodText}"
-			/>
-			{#if vsBeli}
-				<p class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-stone-800">
-					{#if purchError}
-						<span class="text-rose-600 dark:text-rose-400">{purchError}</span>
-					{:else if !purchaseSeries}
-						<span>Memuat data pembelian…</span>
-					{:else}
-						<span>Penjualan <b class="font-semibold text-stone-800 dark:text-stone-200" title={money(s.sales)}>{short(s.sales)}</b></span>
-						<span>Pembelian <b class="font-semibold text-stone-800 dark:text-stone-200" title={money(purchaseTotal)}>{short(purchaseTotal)}</b></span>
-						{#if purchaseTotal}<span>Penjualan {num(Math.round((s.sales / purchaseTotal) * 10) / 10)}× pembelian</span>{/if}
-						{#if channel}<span class="text-stone-400">Pembelian tidak terpengaruh filter toko</span>{/if}
-					{/if}
-				</p>
-			{/if}
-			<p class="mt-3 text-[11px] leading-snug text-stone-400">
-				{#if vsBeli}
-					Tiap titik = {per.size === 1 ? 'satu hari' : 'satu minggu'}. Penjualan = penjualan kotor (ikut semua filter). Pembelian = penerimaan barang di gudang (TERIMA) menurut tanggal terima, nilai setelah diskon nota; retur ke supplier tidak dikurangkan; ikut filter kategori.
-				{:else}
-					Tiap titik = {per.size === 1 ? 'satu hari' : 'satu minggu'}; garis abu-abu = {prevPeriodText} ({per.prevLabel.toLowerCase()}) sebagai pembanding. {metric === 'trx' ? 'Transaksi = jumlah nota berbeda.' : 'Penjualan = qty × harga − diskon per baris; retur tidak mengurangi.'} Ikut semua filter.
-				{/if}
-			</p>
-		</section>
+		<!-- terima & penjualan vs bulan lalu / periode sebelumnya -->
+		<TerimaPenjualan
+			buckets={bs}
+			prevBuckets={pbs}
+			sales={series}
+			prevSales={prevSeries}
+			daily={per.size === 1}
+			prevLabel={per.prevLabel}
+			{periodText}
+			{prevPeriodText}
+			{category}
+			filtered={!!channel || !!payment}
+			showTerima={showStock}
+			refresh={refreshN}
+		/>
 
 		<!-- kategori -->
 		<section class="card min-w-0 p-4 sm:p-5 xl:col-span-4">

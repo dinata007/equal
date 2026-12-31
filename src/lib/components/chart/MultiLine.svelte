@@ -6,6 +6,8 @@
 		values: number[];
 		/** tetap garis di tampilan batang (mis. stok = posisi, bukan arus) */
 		line?: boolean;
+		/** garis putus-putus (mis. periode pembanding); `values` boleh lebih pendek dari jumlah titik */
+		dash?: boolean;
 	}
 	export type ChartKind = 'line' | 'bar';
 </script>
@@ -96,7 +98,7 @@
 		const i = hover ?? n - 1;
 		hover = Math.min(n - 1, Math.max(0, i + (e.key === 'ArrowRight' ? 1 : -1)));
 	}
-	const readout = $derived(hover === null ? [] : series.map((s) => ({ s, v: s.values[hover!] ?? 0 })));
+	const readout = $derived(hover === null ? [] : series.map((s) => ({ s, v: s.values[hover!] as number | undefined })));
 	const tipLeft = $derived(hover === null ? 0 : x(hover) > w / 2 ? x(hover) - 12 : x(hover) + 12);
 </script>
 
@@ -141,11 +143,11 @@
 			{/each}
 		{/each}
 		{#each paths as { s, d } (s.key)}
-			<path {d} fill="none" stroke={s.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+			<path {d} fill="none" stroke={s.color} stroke-width={s.dash ? 1.5 : 2} stroke-dasharray={s.dash ? '4 4' : undefined} stroke-linejoin="round" stroke-linecap="round" />
 		{/each}
 		{#if hover !== null}
 			{#each paths as { s } (s.key)}
-				<circle cx={x(hover)} cy={y(s.values[hover] ?? 0)} r="4" fill={s.color} stroke="var(--viz-surface)" stroke-width="2" />
+				{#if s.values[hover] !== undefined}<circle cx={x(hover)} cy={y(s.values[hover])} r="4" fill={s.color} stroke="var(--viz-surface)" stroke-width="2" />{/if}
 			{/each}
 		{/if}
 	</svg>
@@ -159,16 +161,16 @@
 			<ul class="space-y-1">
 				{#each readout.slice(0, 8) as { s, v } (s.key)}
 					<li class="flex items-center gap-2">
-						<span class="h-0.5 w-3 shrink-0 rounded-full" style="background:{s.color}"></span>
+						<span class="w-3 shrink-0 border-t-2 {s.dash ? 'border-dashed' : ''}" style="border-color:{s.color}"></span>
 						<span class="min-w-0 flex-1 truncate text-stone-500">{s.label}</span>
-						<span class="font-semibold tabular-nums">{fmt(v)}</span>
+						<span class="font-semibold tabular-nums">{v === undefined ? '—' : fmt(v)}</span>
 					</li>
 				{/each}
 			</ul>
 			{#if showTotal && series.length > 1}
 				<p class="mt-1.5 flex justify-between border-t border-stone-100 pt-1.5 dark:border-stone-800">
 					<span class="text-stone-500">Total</span>
-					<span class="font-semibold tabular-nums">{fmt(readout.reduce((a, r) => a + r.v, 0))}</span>
+					<span class="font-semibold tabular-nums">{fmt(readout.reduce((a, r) => a + (r.v ?? 0), 0))}</span>
 				</p>
 			{/if}
 		</div>
