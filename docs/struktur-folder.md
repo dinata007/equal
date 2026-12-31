@@ -43,7 +43,7 @@ lib/
     ui/                komponen dasar: Select, DateInput, NumberInput, Field, Lookup, Switch,
                        Sheet, Popover, Menu, ConfirmDialog, Toaster, Avatar, Logo, StatusBadge, PeriodPresets
     data/              DataTable (+ grid/: filter & kolom), ExportMenu, PageHeader, types.ts (tipe kolom tabel)
-    chart/             grafik: BarChart, BarList, TrendChart, MultiLine, Donut, Heatmap, Sparkline, StackBar,
+    chart/             grafik: BarChart, BarList, MultiLine, Donut, Heatmap, Sparkline, StackBar,
                        StackRows, RankList, Delta
     shell/             kerangka aplikasi: Sidebar, MenuTree, Topbar, PageTabs, BottomNav, CommandPalette, InstallAppButton
 
