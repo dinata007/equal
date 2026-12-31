@@ -13,7 +13,7 @@
 <script lang="ts">
 	/**
 	 * Beberapa garis pada satu sumbu Y (mis. penjualan harian per toko). Crosshair mengunci ke titik X terdekat,
-	 * tooltip memuat semua seri di X itu (urut nilai) + totalnya; panah kiri/kanan untuk keyboard.
+	 * tooltip memuat semua seri di X itu (urutan tetap sesuai `series`) + totalnya; panah kiri/kanan untuk keyboard.
 	 * `kind`: garis atau batang berkelompok per titik X.
 	 * Legenda di luar komponen (pemanggil yang mengatur seri mana yang tampil).
 	 */
@@ -96,7 +96,7 @@
 		const i = hover ?? n - 1;
 		hover = Math.min(n - 1, Math.max(0, i + (e.key === 'ArrowRight' ? 1 : -1)));
 	}
-	const readout = $derived(hover === null ? [] : series.map((s) => ({ s, v: s.values[hover!] ?? 0 })).sort((a, b) => b.v - a.v));
+	const readout = $derived(hover === null ? [] : series.map((s) => ({ s, v: s.values[hover!] ?? 0 })));
 	const tipLeft = $derived(hover === null ? 0 : x(hover) > w / 2 ? x(hover) - 12 : x(hover) + 12);
 </script>
 

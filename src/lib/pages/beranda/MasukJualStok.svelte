@@ -71,24 +71,42 @@
 		}
 		return out;
 	});
-	/** tampilkan garis stok? "Tanpa stok" → skala grafik mengikuti masuk / jual / booking saja (garis kecil lebih terbaca) */
+	/** saldo awal bulan (S_AWAL_TOKO) untuk kategori terpilih: baris tanggal 0 */
+	const saldoAwal = $derived.by(() => {
+		if (!cur) return 0;
+		const ki = kat ? cur.cats.indexOf(kat) : -1;
+		let t = 0;
+		for (let i = 0; i < cur.rows.length; i += cur.stride ?? 8) {
+			if (cur.rows[i + 1] === 0 && (ki < 0 || cur.rows[i] === ki)) t += cur.rows[i + (isQty ? 6 : 7)];
+		}
+		return t;
+	});
+	/** booking akumulasi: dijumlah dari tanggal 1 s.d. tanggal itu */
+	const bookingKum = $derived.by(() => {
+		let t = 0;
+		return days.map((d) => (t += isQty ? d[7] : d[8]));
+	});
+	/** tampilkan garis saldo awal & saldo akhir (stok)? "Tanpa saldo" → skala grafik mengikuti masuk / jual / booking saja (garis kecil lebih terbaca) */
 	let withStok = $state(true);
-	/** bentuk grafik; di tampilan batang stok tetap garis (posisi, bukan arus harian) */
+	/** bentuk grafik; di tampilan batang stok & booking akumulasi tetap garis (posisi, bukan arus harian) */
 	let kind = $state<ChartKind>('line');
 	const KINDS: { value: ChartKind; label: string }[] = [
 		{ value: 'line', label: 'Garis' },
 		{ value: 'bar', label: 'Batang' }
 	];
+	/** urutan ini juga urutan legenda & keterangan saat kursor di grafik */
 	const series = $derived<LineSeries[]>([
+		// saldo awal hari = saldo akhir hari sebelumnya; tanggal 1 = saldo awal bulan
+		...(withStok ? [{ key: 'awal', label: 'Saldo awal', color: 'var(--viz-muted)', line: true, values: days.map((_, i) => (i ? days[i - 1][isQty ? 5 : 6] : saldoAwal)) }] : []),
 		{ key: 'masuk', label: 'Barang masuk', color: 'var(--viz-1)', values: days.map((d) => (isQty ? d[1] : d[2])) },
-		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-ink)', values: days.map((d) => (isQty ? d[3] : d[4])) },
-		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)', values: days.map((d) => (isQty ? d[7] : d[8])) },
 		{ key: 'input', label: 'Input booking', color: 'var(--viz-4)', values: days.map((d) => (isQty ? d[9] : d[10])) },
-		...(withStok ? [{ key: 'stok', label: 'Stok akhir hari', color: 'var(--viz-3)', line: true, values: days.map((d) => (isQty ? d[5] : d[6])) }] : [])
+		{ key: 'jual', label: 'Barang jual', color: 'var(--viz-ink)', values: days.map((d) => (isQty ? d[3] : d[4])) },
+		{ key: 'booking', label: 'Booking', color: 'var(--viz-red)', line: true, values: bookingKum },
+		...(withStok ? [{ key: 'stok', label: 'Saldo akhir', color: 'var(--viz-3)', line: true, values: days.map((d) => (isQty ? d[5] : d[6])) }] : [])
 	]);
 	const totalMasuk = $derived(days.reduce((t, d) => t + (isQty ? d[1] : d[2]), 0));
 	const totalJual = $derived(days.reduce((t, d) => t + (isQty ? d[3] : d[4]), 0));
-	const totalBooking = $derived(days.reduce((t, d) => t + (isQty ? d[7] : d[8]), 0));
+	const totalBooking = $derived(bookingKum.at(-1) ?? 0);
 	const totalInput = $derived(days.reduce((t, d) => t + (isQty ? d[9] : d[10]), 0));
 	const last = $derived(days.at(-1));
 	const dow = (d: number) => DOW[new Date(year, month - 1, d).getDay()];
@@ -112,9 +130,9 @@
 					<button type="button" class={segCls(kind === k.value)} aria-pressed={kind === k.value} onclick={() => (kind = k.value)}>{k.label}</button>
 				{/each}
 			</div>
-			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Stok di grafik">
-				<button type="button" class={segCls(withStok)} aria-pressed={withStok} onclick={() => (withStok = true)}>Stok</button>
-				<button type="button" class={segCls(!withStok)} aria-pressed={!withStok} onclick={() => (withStok = false)}>Tanpa stok</button>
+			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Saldo di grafik">
+				<button type="button" class={segCls(withStok)} aria-pressed={withStok} onclick={() => (withStok = true)}>Saldo</button>
+				<button type="button" class={segCls(!withStok)} aria-pressed={!withStok} onclick={() => (withStok = false)}>Tanpa saldo</button>
 			</div>
 			<div class="inline-flex rounded-xl bg-stone-100 p-0.5 dark:bg-stone-800" role="group" aria-label="Isi grafik masuk, jual & stok">
 				<button type="button" class={segCls(isQty)} aria-pressed={isQty} onclick={() => (measure = 'qty')}>Qty</button>
@@ -167,17 +185,18 @@
 			height={260}
 			allLabels
 			showTotal={false}
-			ariaLabel="Barang masuk, jual{withStok ? ' dan stok akhir hari' : ' dan booking'} {kat ? `kategori ${kat} ` : ''}{MONTHS[month - 1]} {year}"
+			ariaLabel="Barang masuk, jual{withStok ? ', saldo awal dan saldo akhir' : ' dan booking'} {kat ? `kategori ${kat} ` : ''}{MONTHS[month - 1]} {year}"
 		/>
 		<div class="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-stone-100 pt-3 text-xs text-stone-500 dark:border-stone-800">
+			<span>Saldo awal 1 {MON[month - 1]} <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(saldoAwal)}</b></span>
 			<span>Masuk sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalMasuk)}</b></span>
 			<span>Jual sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalJual)}</b></span>
-			<span>Booking sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalBooking)}</b></span>
+			<span>Booking 1{last && last[0] > 1 ? `–${last[0]}` : ''} {MON[month - 1]} <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalBooking)}</b></span>
 			<span>Input booking sebulan <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(totalInput)}</b></span>
-			{#if last}<span>Stok akhir {last[0]} {MON[month - 1]} <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(isQty ? last[5] : last[6])}</b></span>{/if}
+			{#if last}<span>Saldo akhir {last[0]} {MON[month - 1]} <b class="font-semibold text-stone-800 dark:text-stone-200">{fmt(isQty ? last[5] : last[6])}</b></span>{/if}
 		</div>
 		<p class="mt-2 text-[11px] leading-snug text-stone-400">
-			Toko EQUALTREV, {kat ? `kategori ${kat}` : 'semua kategori'}, per tanggal{cur.asOf ? ' s.d. hari ini' : ''}. Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar Transfer & Hutang; Booking = nota JUAL lainnya (booking / tanpa jenis bayar / cash); Input booking = qty semua nota JUAL menurut tanggal barang pertama diinput, termasuk yang sekarang sudah dibayar (jadi bisa sama dengan barang di Jual / Booking, jangan dijumlah); semuanya tanpa nota batal, online & marketplace tidak termasuk. Stok = saldo awal bulan + terima − retur − jual − booking + retur jual s.d. akhir hari itu. Nilai = qty × harga beli. Tidak ikut filter dashboard.{cur.ready ? '' : ' Saldo awal bulan ini belum ada, jadi stok dihitung dari 0.'}
+			Toko EQUALTREV, {kat ? `kategori ${kat}` : 'semua kategori'}, per tanggal{cur.asOf ? ' s.d. hari ini' : ''}. Masuk = qty nota TERIMA toko; Jual = qty nota JUAL jenis bayar Transfer & Hutang; Booking = nota JUAL lainnya (booking / tanpa jenis bayar / cash); Garis Booking = akumulasi dari tanggal 1 s.d. tanggal itu, yang lain per hari. Input booking = qty semua nota JUAL menurut tanggal barang pertama diinput, termasuk yang sekarang sudah dibayar (jadi bisa sama dengan barang di Jual / Booking, jangan dijumlah); semuanya tanpa nota batal, online & marketplace tidak termasuk. Saldo awal = saldo akhir hari sebelumnya (tanggal 1 = saldo awal bulan); Saldo akhir = saldo awal bulan + terima − retur − jual − booking + retur jual s.d. akhir hari itu. Nilai = qty × harga beli. Tidak ikut filter dashboard.{cur.ready ? '' : ' Saldo awal bulan ini belum ada, jadi saldo dihitung dari 0.'}
 		</p>
 	{/if}
 </section>
